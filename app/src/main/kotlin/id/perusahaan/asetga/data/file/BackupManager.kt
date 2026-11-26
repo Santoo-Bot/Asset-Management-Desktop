@@ -113,9 +113,15 @@ class BackupManager(
     suspend fun prepareRestore(
         source: File,
         passphrase: String,
+        /** True saat aplikasi baru dipasang (belum ada akun): restore boleh tanpa login. */
+        firstRun: Boolean = false,
         onProgress: (BackupProgress) -> Unit = {},
     ): AppResult<PreparedRestore> = withContext(Dispatchers.IO) {
-        if (session.currentUser?.role?.canManageMaster != true) return@withContext AppResult.Failure("Hanya Admin GA yang dapat me-restore data")
+        if (firstRun) {
+            if (db.userDao().count() > 0) return@withContext AppResult.Failure("Sudah ada akun di komputer ini. Masuk sebagai Admin GA untuk restore.")
+        } else if (session.currentUser?.role?.canManageMaster != true) {
+            return@withContext AppResult.Failure("Hanya Admin GA yang dapat me-restore data")
+        }
         val work = File(paths.tempDir, "restore").apply { deleteRecursively(); mkdirs() }
         try {
             onProgress(BackupProgress(0, 2, "Mendekripsi file backup"))

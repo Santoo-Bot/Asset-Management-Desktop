@@ -396,34 +396,39 @@ object DefaultData {
     val units = listOf("Pcs", "Unit", "Rim", "Box", "Pak", "Lusin", "Botol", "Liter", "Roll", "Set")
 
     fun seed(db: SQLiteConnection, now: Long = System.currentTimeMillis()) {
+        seedStatements(now).forEach { (sql, args) -> db.exec(sql, args) }
+    }
+
+    /** Seluruh perintah SQL data awal; dipakai saat database dibuat dan saat reset "Semua". */
+    fun seedStatements(now: Long = System.currentTimeMillis()): List<Pair<String, Array<Any>>> = buildList {
         categories.forEach { c ->
-            db.exec(
+            add(
                 "INSERT INTO categories (id, name, codePrefix, usefulLifeYears, residualPercent, isActive, createdAt, updatedAt, deletedAt, syncState) " +
-                    "VALUES (?, ?, ?, ?, NULL, 1, ?, ?, NULL, 'PENDING')",
-                arrayOf<Any>(UUID.randomUUID().toString(), c.name, c.prefix, c.lifeYears, now, now),
+                    "VALUES (?, ?, ?, ?, NULL, 1, ?, ?, NULL, 'PENDING')" to
+                    arrayOf<Any>(UUID.randomUUID().toString(), c.name, c.prefix, c.lifeYears, now, now),
             )
         }
         units.forEach { u ->
-            db.exec(
-                "INSERT INTO units (id, name, isActive, createdAt, updatedAt, deletedAt, syncState) VALUES (?, ?, 1, ?, ?, NULL, 'PENDING')",
-                arrayOf<Any>(UUID.randomUUID().toString(), u, now, now),
+            add(
+                "INSERT INTO units (id, name, isActive, createdAt, updatedAt, deletedAt, syncState) VALUES (?, ?, 1, ?, ?, NULL, 'PENDING')" to
+                    arrayOf<Any>(UUID.randomUUID().toString(), u, now, now),
             )
         }
-        seedStatuses(db, now)
+        addAll(statusStatements(now))
         SettingKeys.defaults.forEach { (k, v) ->
-            db.exec("INSERT OR IGNORE INTO app_settings (`key`, value) VALUES (?, ?)", arrayOf<Any>(k, v))
+            add("INSERT OR IGNORE INTO app_settings (`key`, value) VALUES (?, ?)" to arrayOf<Any>(k, v))
         }
     }
 
+    private fun statusStatements(now: Long): List<Pair<String, Array<Any>>> =
+        AssetStatus.DEFAULT_LABELS.entries.mapIndexed { i, (id, name) ->
+            "INSERT OR IGNORE INTO asset_statuses (id, name, sortOrder, isActive, createdAt, updatedAt, deletedAt, syncState) " +
+                "VALUES (?, ?, ?, 1, ?, ?, NULL, 'PENDING')" to arrayOf<Any>(id, name, i + 1, now, now)
+        }
+
     /** Lima status aset bawaan; id tetap agar logika Write Off dan data lama tetap cocok. */
     fun seedStatuses(db: SQLiteConnection, now: Long) {
-        AssetStatus.DEFAULT_LABELS.entries.forEachIndexed { i, (id, name) ->
-            db.exec(
-                "INSERT OR IGNORE INTO asset_statuses (id, name, sortOrder, isActive, createdAt, updatedAt, deletedAt, syncState) " +
-                    "VALUES (?, ?, ?, 1, ?, ?, NULL, 'PENDING')",
-                arrayOf<Any>(id, name, i + 1, now, now),
-            )
-        }
+        statusStatements(now).forEach { (sql, args) -> db.exec(sql, args) }
     }
 
     val callback = object : RoomDatabase.Callback() {

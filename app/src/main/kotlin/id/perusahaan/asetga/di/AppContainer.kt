@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import id.perusahaan.asetga.data.file.AppPaths
 import id.perusahaan.asetga.data.file.BackupManager
+import id.perusahaan.asetga.data.file.DataResetManager
 import id.perusahaan.asetga.data.file.PhotoStorage
 import id.perusahaan.asetga.data.local.AppDatabase
 import id.perusahaan.asetga.data.local.DefaultData
@@ -72,6 +73,7 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
 
     val photos = PhotoStorage(paths)
     val backup = BackupManager(paths, db, audit, session)
+    val reset = DataResetManager(paths, db, audit, session)
 
     override fun close() {
         db.close()
