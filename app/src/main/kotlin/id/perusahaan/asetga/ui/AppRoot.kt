@@ -1,6 +1,15 @@
 package id.perusahaan.asetga.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
+import id.perusahaan.asetga.data.file.CrashLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -46,21 +55,40 @@ fun AppRoot(paths: AppPaths, minimized: Boolean = false) {
     // generation naik setiap kali container dibuat ulang → seluruh layar & ViewModel ikut dibuat ulang.
     var generation by remember { mutableIntStateOf(0) }
     var container by remember { mutableStateOf(AppContainer(paths)) }
+    var pendingRestore by remember { mutableStateOf<BackupManager.PreparedRestore?>(null) }
+    var restoreError by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) { onDispose { container.close() } }
 
-    val actions = remember {
-        AppActions(
-            applyRestore = { prepared ->
+    val actions = remember { AppActions(applyRestore = { prepared -> pendingRestore = prepared }) }
+
+    // Restore diterapkan SETELAH semua layar ditutup (tidak ada lagi query ke database lama).
+    pendingRestore?.let { prepared ->
+        LaunchedEffect(prepared) {
+            withContext(Dispatchers.IO) {
                 container.close()
                 try {
                     BackupManager.applyRestore(paths, prepared)
-                } finally {
-                    PhotoCache.clear()
-                    container = AppContainer(paths)
-                    generation++
+                } catch (e: Exception) {
+                    CrashLog.write(e, "restore")
+                    restoreError = "Restore gagal: ${e.message}. Data lama ada di folder \"sebelum-restore\"."
                 }
-            },
-        )
+            }
+            PhotoCache.clear()
+            container = AppContainer(paths)
+            generation++
+            pendingRestore = null
+        }
+        AsetGaTheme {
+            Surface(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Text("Memulihkan data…", Modifier.padding(top = 16.dp))
+                    }
+                }
+            }
+        }
+        return
     }
 
     key(generation) {
@@ -77,6 +105,14 @@ fun AppRoot(paths: AppPaths, minimized: Boolean = false) {
             val theme by vm.themeMode.collectAsStateWithLifecycle()
             val root by vm.rootState.collectAsStateWithLifecycle()
             AsetGaTheme(theme) {
+                restoreError?.let { msg ->
+                    AlertDialog(
+                        onDismissRequest = { restoreError = null },
+                        title = { Text("Restore") },
+                        text = { Text(msg) },
+                        confirmButton = { TextButton(onClick = { restoreError = null }) { Text("OK") } },
+                    )
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when (val r = root) {
                         RootState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

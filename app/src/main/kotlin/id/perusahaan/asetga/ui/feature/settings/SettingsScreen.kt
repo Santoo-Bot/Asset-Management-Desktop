@@ -117,7 +117,7 @@ fun SettingsScreen() {
         }
 
         Section("Tentang") {
-            Text("Aset GA Desktop · versi ${System.getProperty("jpackage.app-version") ?: "dev"}")
+            Text("Aset GA Desktop · versi ${System.getProperty("asetga.version") ?: "dev"}")
             Text("Data: ${c.paths.root.absolutePath}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -60,7 +60,7 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "id.perusahaan.asetga.MainKt"
-        jvmArgs += listOf("-Xmx1g", "-Dfile.encoding=UTF-8")
+        jvmArgs += listOf("-Xmx1g", "-Dfile.encoding=UTF-8", "-Dasetga.version=$appVersion")
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb, TargetFormat.Dmg)
@@ -69,7 +69,7 @@ compose.desktop {
             description = "Aset GA - Sistem Manajemen Aset & Inventaris (Desktop)"
             vendor = "Aset GA"
             copyright = "Aset GA"
-            modules("java.sql", "java.naming", "jdk.unsupported", "java.desktop", "jdk.crypto.ec")
+            modules("java.sql", "java.naming", "java.instrument", "java.xml", "jdk.unsupported", "java.desktop", "jdk.crypto.ec")
 
             windows {
                 // UUID tetap agar installer baru memperbarui instalasi lama (data tetap aman).
