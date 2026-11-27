@@ -1,0 +1,1194 @@
+From 0c0fd47bc83a90e617ce664b5616900ebcd4899b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 27 Nov 2026 00:34:29 +0000
+Subject: [PATCH] Sinkron Wi-Fi dua arah dengan Aset GA Desktop
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Mesin sinkron (paket sync/) identik dengan versi desktop: manifest id+updatedAt per baris,
+  last-writer-wins, penghapusan dicatat trigger ke tabel sync_tombstones (di luar skema Room,
+  skema tetap v13 sehingga backup tetap kompatibel).
+- Lainnya → Sinkron dengan komputer: pindai QR di layar komputer, lalu Sinkron sekarang.
+- Pasangan & id perangkat disimpan di SharedPreferences (tidak ikut backup).
+- Reset data tidak ikut menghapus data di komputer.
+- Izin INTERNET + HTTP ke IP lokal (isi pesan terenkripsi AES-256-GCM).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/src/main/AndroidManifest.xml              |   3 +
+ .../asetga/data/file/DataResetManager.kt      |   3 +
+ .../asetga/data/sync/AndroidSync.kt           | 104 ++++++++
+ .../java/id/perusahaan/asetga/di/AppModule.kt |   9 +
+ .../id/perusahaan/asetga/sync/SyncEngine.kt   | 248 ++++++++++++++++++
+ .../id/perusahaan/asetga/sync/SyncPeer.kt     | 182 +++++++++++++
+ .../id/perusahaan/asetga/sync/SyncProtocol.kt | 172 ++++++++++++
+ .../asetga/ui/feature/more/MoreScreen.kt      |   3 +
+ .../asetga/ui/feature/sync/SyncScreen.kt      | 198 ++++++++++++++
+ .../asetga/ui/navigation/MainScaffold.kt      |  11 +
+ .../perusahaan/asetga/ui/navigation/Routes.kt |   1 +
+ .../main/res/xml/network_security_config.xml  |   8 +
+ .../perusahaan/asetga/sync/AndroidSyncTest.kt |  59 +++++
+ 13 files changed, 1001 insertions(+)
+ create mode 100644 app/src/main/java/id/perusahaan/asetga/data/sync/AndroidSync.kt
+ create mode 100644 app/src/main/java/id/perusahaan/asetga/sync/SyncEngine.kt
+ create mode 100644 app/src/main/java/id/perusahaan/asetga/sync/SyncPeer.kt
+ create mode 100644 app/src/main/java/id/perusahaan/asetga/sync/SyncProtocol.kt
+ create mode 100644 app/src/main/java/id/perusahaan/asetga/ui/feature/sync/SyncScreen.kt
+ create mode 100644 app/src/main/res/xml/network_security_config.xml
+ create mode 100644 app/src/test/java/id/perusahaan/asetga/sync/AndroidSyncTest.kt
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 55602ca..9345469 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -5,6 +5,8 @@
+     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+ 
+     <uses-permission android:name="android.permission.CAMERA" />
++    <!-- Sinkron Wi-Fi dengan Aset GA Desktop di jaringan lokal. -->
++    <uses-permission android:name="android.permission.INTERNET" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+ 
+@@ -17,6 +19,7 @@
+         android:roundIcon="@mipmap/ic_launcher"
+         android:label="@string/app_name"
+         android:supportsRtl="true"
++        android:networkSecurityConfig="@xml/network_security_config"
+         android:theme="@style/Theme.AsetGA"
+         tools:targetApi="36">
+ 
+diff --git a/app/src/main/java/id/perusahaan/asetga/data/file/DataResetManager.kt b/app/src/main/java/id/perusahaan/asetga/data/file/DataResetManager.kt
+index cf958c5..ac1b8ea 100644
+--- a/app/src/main/java/id/perusahaan/asetga/data/file/DataResetManager.kt
++++ b/app/src/main/java/id/perusahaan/asetga/data/file/DataResetManager.kt
+@@ -47,6 +47,9 @@ class DataResetManager @Inject constructor(
+                 sql.execSQL("DELETE FROM app_settings WHERE `key` NOT LIKE 'debug_seed%'")
+                 DefaultData.seed(sql)
+             }
++            // Reset hanya untuk HP ini: penghapusan massal tidak boleh ikut tersinkron ke komputer.
++            id.perusahaan.asetga.sync.SyncSchema.setupSql.forEach(sql::execSQL) // idempoten; tabel pasti ada
++            sql.execSQL("DELETE FROM `${id.perusahaan.asetga.sync.SyncSchema.TOMBSTONES}`")
+         }
+         File(context.filesDir, PhotoStorage.DIR).deleteRecursively()
+         File(context.cacheDir, "shared").deleteRecursively()
+diff --git a/app/src/main/java/id/perusahaan/asetga/data/sync/AndroidSync.kt b/app/src/main/java/id/perusahaan/asetga/data/sync/AndroidSync.kt
+new file mode 100644
+index 0000000..35e0363
+--- /dev/null
++++ b/app/src/main/java/id/perusahaan/asetga/data/sync/AndroidSync.kt
+@@ -0,0 +1,104 @@
++package id.perusahaan.asetga.data.sync
++
++import android.content.Context
++import android.database.Cursor
++import android.os.Build
++import androidx.room.withTransaction
++import androidx.sqlite.db.SimpleSQLiteQuery
++import dagger.hilt.android.qualifiers.ApplicationContext
++import id.perusahaan.asetga.data.file.PhotoStorage
++import id.perusahaan.asetga.data.local.AppDatabase
++import id.perusahaan.asetga.sync.DeviceInfo
++import id.perusahaan.asetga.sync.PairingInfo
++import id.perusahaan.asetga.sync.PhotoFiles
++import id.perusahaan.asetga.sync.Row
++import id.perusahaan.asetga.sync.SyncClient
++import id.perusahaan.asetga.sync.SyncDatabase
++import id.perusahaan.asetga.sync.SyncEngine
++import id.perusahaan.asetga.sync.SyncReport
++import id.perusahaan.asetga.sync.SyncTx
++import java.io.File
++import java.util.UUID
++import javax.inject.Inject
++import javax.inject.Singleton
++
++/** Akses SQL untuk mesin sinkron lewat Room (transaksi Room → tampilan ikut diperbarui otomatis). */
++class AndroidSyncDatabase(private val db: AppDatabase) : SyncDatabase {
++    override suspend fun <T> transaction(block: suspend SyncTx.() -> T): T = db.withTransaction {
++        val sql = db.openHelper.writableDatabase
++        object : SyncTx {
++            override suspend fun query(sql0: String, args: List<Any?>): List<Row> =
++                sql.query(SimpleSQLiteQuery(sql0, args.map(::arg).toTypedArray())).use { c -> c.rows() }
++
++            override suspend fun exec(sql0: String, args: List<Any?>) {
++                if (args.isEmpty()) sql.execSQL(sql0) else sql.execSQL(sql0, args.map(::arg).toTypedArray())
++            }
++        }.block()
++    }
++
++    private fun arg(a: Any?): Any? = when (a) {
++        is Boolean -> if (a) 1L else 0L
++        is Int -> a.toLong()
++        is Float -> a.toDouble()
++        else -> a
++    }
++
++    private fun Cursor.rows(): List<Row> {
++        val out = ArrayList<Row>(count.coerceAtLeast(0))
++        val names = columnNames
++        while (moveToNext()) {
++            val row = LinkedHashMap<String, Any?>(names.size)
++            names.forEachIndexed { i, n ->
++                row[n] = when (getType(i)) {
++                    Cursor.FIELD_TYPE_INTEGER -> getLong(i)
++                    Cursor.FIELD_TYPE_FLOAT -> getDouble(i)
++                    Cursor.FIELD_TYPE_NULL -> null
++                    Cursor.FIELD_TYPE_BLOB -> getBlob(i)
++                    else -> getString(i)
++                }
++            }
++            out += row
++        }
++        return out
++    }
++}
++
++/**
++ * Sinkron HP → komputer. Pasangan (alamat + kode dari QR) dan id perangkat disimpan di SharedPreferences,
++ * BUKAN di database, agar tidak ikut tersalin lewat file backup.
++ */
++@Singleton
++class SyncManager @Inject constructor(
++    @ApplicationContext private val context: Context,
++    private val db: AppDatabase,
++) {
++    private val prefs = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
++
++    var pairing: PairingInfo?
++        get() = prefs.getString(KEY_PAIRING, null)?.let(PairingInfo::parse)
++        set(value) { prefs.edit().putString(KEY_PAIRING, value?.toUri()).apply() }
++
++    var lastSummary: String?
++        get() = prefs.getString(KEY_LAST, null)
++        set(value) { prefs.edit().putString(KEY_LAST, value).apply() }
++
++    private fun device(): DeviceInfo {
++        val id = prefs.getString(KEY_DEVICE, null) ?: UUID.randomUUID().toString().also { prefs.edit().putString(KEY_DEVICE, it).apply() }
++        val name = listOfNotNull(Build.MANUFACTURER?.replaceFirstChar { it.uppercase() }, Build.MODEL).joinToString(" ").ifBlank { "HP" }
++        return DeviceInfo(id = id, name = name, platform = "android")
++    }
++
++    fun engine() = SyncEngine(AndroidSyncDatabase(db))
++
++    suspend fun sync(onProgress: (String) -> Unit): SyncReport {
++        val p = pairing ?: throw IllegalStateException("Belum dipasangkan dengan komputer")
++        val photoDir = File(context.filesDir, PhotoStorage.DIR).apply { mkdirs() }
++        return SyncClient(engine(), PhotoFiles(photoDir), device(), p).sync(onProgress)
++    }
++
++    private companion object {
++        const val KEY_PAIRING = "pairing"
++        const val KEY_DEVICE = "device_id"
++        const val KEY_LAST = "last_summary"
++    }
++}
+diff --git a/app/src/main/java/id/perusahaan/asetga/di/AppModule.kt b/app/src/main/java/id/perusahaan/asetga/di/AppModule.kt
+index 91efc09..6828ae1 100644
+--- a/app/src/main/java/id/perusahaan/asetga/di/AppModule.kt
++++ b/app/src/main/java/id/perusahaan/asetga/di/AppModule.kt
+@@ -2,6 +2,9 @@ package id.perusahaan.asetga.di
+ 
+ import android.content.Context
+ import androidx.room.Room
++import androidx.room.RoomDatabase
++import androidx.sqlite.db.SupportSQLiteDatabase
++import id.perusahaan.asetga.sync.SyncSchema
+ import dagger.Binds
+ import dagger.Module
+ import dagger.Provides
+@@ -44,6 +47,12 @@ object AppModule {
+     fun provideDatabase(@ApplicationContext context: Context): AppDatabase =
+         Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.NAME)
+             .addCallback(DefaultData.callback)
++            // Trigger pencatat penghapusan untuk sinkron Wi-Fi dengan Aset GA Desktop (tabel di luar skema Room).
++            .addCallback(object : RoomDatabase.Callback() {
++                override fun onOpen(db: SupportSQLiteDatabase) {
++                    SyncSchema.setupSql.forEach(db::execSQL)
++                }
++            })
+             .addMigrations(*Migrations.ALL)
+             .build()
+ 
+diff --git a/app/src/main/java/id/perusahaan/asetga/sync/SyncEngine.kt b/app/src/main/java/id/perusahaan/asetga/sync/SyncEngine.kt
+new file mode 100644
+index 0000000..1ea6434
+--- /dev/null
++++ b/app/src/main/java/id/perusahaan/asetga/sync/SyncEngine.kt
+@@ -0,0 +1,248 @@
++package id.perusahaan.asetga.sync
++
++/*
++ * Mesin sinkron Aset GA, Kotlin murni (tanpa Android/Room/Compose) agar file-file di paket
++ * `id.perusahaan.asetga.sync` bisa disalin apa adanya ke aplikasi Android.
++ *
++ * Prinsip:
++ * - Setiap perangkat mengirim MANIFEST: id + updatedAt semua baris, daftar penghapusan (tombstone), dan nama foto.
++ * - Pihak lain membandingkan dengan datanya sendiri; hanya baris yang berbeda yang dikirim.
++ * - Konflik: perubahan dengan updatedAt terbaru yang menang (last-writer-wins per baris).
++ * - Penghapusan dicatat oleh trigger SQLite ke tabel `sync_tombstones` (tabel tambahan di luar skema Room,
++ *   sehingga skema v13 dan file backup tetap kompatibel).
++ * - Tidak memakai "waktu sinkron terakhir", jadi tetap benar setelah restore backup atau jam perangkat berbeda.
++ */
++
++/** Satu baris tabel: nama kolom → nilai (Long, Double, String, atau null). */
++typealias Row = Map<String, Any?>
++
++/** Akses SQL mentah yang disediakan platform (desktop: koneksi Room; Android: SupportSQLiteDatabase). */
++interface SyncDatabase {
++    suspend fun <T> transaction(block: suspend SyncTx.() -> T): T
++}
++
++interface SyncTx {
++    suspend fun query(sql: String, args: List<Any?> = emptyList()): List<Row>
++    suspend fun exec(sql: String, args: List<Any?> = emptyList())
++}
++
++/** Tabel yang disinkronkan, urutan induk → anak (untuk foreign key). */
++data class SyncTable(val name: String, val changeColumn: String = "updatedAt")
++
++object SyncSchema {
++    val TABLES = listOf(
++        SyncTable("users"),
++        SyncTable("categories"),
++        SyncTable("locations"),
++        SyncTable("divisions"),
++        SyncTable("departments"),
++        SyncTable("vendors"),
++        SyncTable("units"),
++        SyncTable("asset_statuses"),
++        SyncTable("insurance_types"),
++        SyncTable("insurers"),
++        SyncTable("assets"),
++        SyncTable("asset_mutations"),
++        SyncTable("service_records"),
++        SyncTable("items"),
++        SyncTable("stock_txns"),
++        SyncTable("audit_sessions"),
++        SyncTable("audit_items"),
++        SyncTable("insurance_policies"),
++        SyncTable("insurance_items"),
++        SyncTable("audit_logs", changeColumn = "timestamp"),
++    )
++    val BY_NAME = TABLES.associateBy { it.name }
++    const val TOMBSTONES = "sync_tombstones"
++
++    /** Waktu sekarang (ms) di SQL, dipakai trigger penghapusan. */
++    private const val NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)"
++
++    val setupSql: List<String> = buildList {
++        add("CREATE TABLE IF NOT EXISTS `$TOMBSTONES` (`tableName` TEXT NOT NULL, `rowId` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, PRIMARY KEY(`tableName`, `rowId`))")
++        TABLES.forEach { t ->
++            add(
++                "CREATE TRIGGER IF NOT EXISTS `sync_del_${t.name}` AFTER DELETE ON `${t.name}` BEGIN " +
++                    "INSERT OR REPLACE INTO `$TOMBSTONES` (tableName, rowId, deletedAt) VALUES ('${t.name}', OLD.id, $NOW_MS); END",
++            )
++        }
++    }
++}
++
++/** Ringkasan keadaan data satu perangkat. */
++data class Manifest(
++    /** tabel → (id → updatedAt). */
++    val rows: Map<String, Map<String, Long>>,
++    /** tabel → (id → deletedAt). */
++    val tombstones: Map<String, Map<String, Long>>,
++    val photos: Set<String>,
++)
++
++/** Rencana pertukaran dari sudut pandang SATU pihak terhadap manifest pihak lain. */
++data class SyncPlan(
++    /** Baris yang harus dikirim ke pihak lain (lebih baru di sini / tidak ada di sana). */
++    val send: Map<String, List<String>>,
++    /** Penghapusan yang harus dikirim ke pihak lain. */
++    val sendTombstones: Map<String, Map<String, Long>>,
++    val photosToSend: Set<String>,
++    val photosToReceive: Set<String>,
++)
++
++data class ApplyResult(val applied: Int, val deleted: Int, val conflicts: List<String>)
++
++class SyncEngine(private val db: SyncDatabase) {
++
++    /** Buat tabel tombstone & trigger (idempoten). Panggil setiap kali database dibuka. */
++    suspend fun setup() = db.transaction {
++        SyncSchema.setupSql.forEach { exec(it) }
++    }
++
++    suspend fun manifest(photos: Set<String>): Manifest = db.transaction {
++        val rows = SyncSchema.TABLES.associate { t ->
++            t.name to query("SELECT id, `${t.changeColumn}` AS ts FROM `${t.name}`")
++                .associate { r -> r["id"].toString() to (r["ts"] as Number).toLong() }
++        }
++        val tomb = HashMap<String, MutableMap<String, Long>>()
++        query("SELECT tableName, rowId, deletedAt FROM `${SyncSchema.TOMBSTONES}`").forEach { r ->
++            tomb.getOrPut(r["tableName"].toString()) { HashMap() }[r["rowId"].toString()] = (r["deletedAt"] as Number).toLong()
++        }
++        Manifest(rows, tomb, photos)
++    }
++
++    /** Bandingkan manifest [local] (perangkat ini) dengan [remote]: apa yang perlu dikirim & diterima. */
++    fun plan(local: Manifest, remote: Manifest): SyncPlan {
++        val send = HashMap<String, List<String>>()
++        SyncSchema.TABLES.forEach { t ->
++            val mine = local.rows[t.name].orEmpty()
++            val theirs = remote.rows[t.name].orEmpty()
++            val theirTomb = remote.tombstones[t.name].orEmpty()
++            val ids = mine.filter { (id, ts) ->
++                val remoteTs = theirs[id]
++                val deletedThere = theirTomb[id]
++                when {
++                    deletedThere != null && deletedThere >= ts -> false // sudah dihapus di sana setelah perubahan terakhir di sini
++                    remoteTs == null -> true
++                    else -> ts > remoteTs
++                }
++            }.keys.toList()
++            if (ids.isNotEmpty()) send[t.name] = ids
++        }
++        val sendTomb = HashMap<String, Map<String, Long>>()
++        local.tombstones.forEach { (table, map) ->
++            val theirs = remote.tombstones[table].orEmpty()
++            val newer = map.filter { (id, at) -> (theirs[id] ?: Long.MIN_VALUE) < at }
++            if (newer.isNotEmpty()) sendTomb[table] = newer
++        }
++        return SyncPlan(
++            send = send,
++            sendTombstones = sendTomb,
++            photosToSend = local.photos - remote.photos,
++            photosToReceive = remote.photos - local.photos,
++        )
++    }
++
++    /** Ambil isi lengkap baris-baris yang akan dikirim. */
++    suspend fun rows(ids: Map<String, List<String>>): Map<String, List<Row>> = db.transaction {
++        ids.mapValues { (table, list) ->
++            require(table in SyncSchema.BY_NAME) { "Tabel tidak dikenal: $table" }
++            list.chunked(500).flatMap { chunk ->
++                query("SELECT * FROM `$table` WHERE id IN (${chunk.joinToString(",") { "?" }})", chunk)
++            }
++        }
++    }
++
++    /**
++     * Terapkan data dari pihak lain dalam satu transaksi: penghapusan dulu (anak → induk), lalu baris
++     * (induk → anak). Baris yang bentrok (mis. kode aset sama dengan id berbeda) dilewati & dilaporkan.
++     */
++    suspend fun apply(rows: Map<String, List<Row>>, tombstones: Map<String, Map<String, Long>>): ApplyResult = db.transaction {
++        var deleted = 0
++        var applied = 0
++        val conflicts = ArrayList<String>()
++
++        SyncSchema.TABLES.reversed().forEach { t ->
++            tombstones[t.name].orEmpty().forEach { (id, deletedAt) ->
++                val local = query("SELECT `${t.changeColumn}` AS ts FROM `${t.name}` WHERE id = ?", listOf(id)).firstOrNull()
++                var deletedNow = false
++                if (local != null && (local["ts"] as Number).toLong() <= deletedAt) {
++                    try {
++                        exec("DELETE FROM `${t.name}` WHERE id = ?", listOf(id))
++                        deleted++
++                        deletedNow = true
++                    } catch (e: Exception) {
++                        conflicts += "Gagal menghapus ${label(t.name)} $id: masih dipakai data lain"
++                    }
++                }
++                // Simpan tombstone dengan waktu hapus ASLI (trigger baru saja mencatat "sekarang"), agar
++                // perubahan yang dibuat di perangkat lain setelah penghapusan tetap menang.
++                // (Tanpa UPSERT: SQLite Android 8 belum mendukungnya.)
++                val existing = query(
++                    "SELECT deletedAt FROM `${SyncSchema.TOMBSTONES}` WHERE tableName = ? AND rowId = ?", listOf(t.name, id),
++                ).firstOrNull()?.get("deletedAt") as? Number
++                when {
++                    existing == null -> exec(
++                        "INSERT INTO `${SyncSchema.TOMBSTONES}` (tableName, rowId, deletedAt) VALUES (?, ?, ?)", listOf(t.name, id, deletedAt),
++                    )
++                    deletedNow || existing.toLong() < deletedAt -> exec(
++                        "UPDATE `${SyncSchema.TOMBSTONES}` SET deletedAt = ? WHERE tableName = ? AND rowId = ?", listOf(deletedAt, t.name, id),
++                    )
++                }
++            }
++        }
++
++        SyncSchema.TABLES.forEach { t ->
++            rows[t.name].orEmpty().forEach { row ->
++                val id = row["id"]?.toString() ?: return@forEach
++                val ts = (row[t.changeColumn] as? Number)?.toLong() ?: return@forEach
++                val tomb = query("SELECT deletedAt FROM `${SyncSchema.TOMBSTONES}` WHERE tableName = ? AND rowId = ?", listOf(t.name, id)).firstOrNull()
++                if (tomb != null && (tomb["deletedAt"] as Number).toLong() >= ts) return@forEach
++                val local = query("SELECT `${t.changeColumn}` AS ts FROM `${t.name}` WHERE id = ?", listOf(id)).firstOrNull()
++                if (local != null && (local["ts"] as Number).toLong() >= ts) return@forEach
++                val cols = row.keys.toList()
++                try {
++                    if (local == null) {
++                        exec(
++                            "INSERT INTO `${t.name}` (${cols.joinToString { "`$it`" }}) VALUES (${cols.joinToString { "?" }})",
++                            cols.map { row[it] },
++                        )
++                    } else {
++                        val set = cols.filter { it != "id" }
++                        exec(
++                            "UPDATE `${t.name}` SET ${set.joinToString { "`$it` = ?" }} WHERE id = ?",
++                            set.map { row[it] } + id,
++                        )
++                    }
++                    applied++
++                } catch (e: Exception) {
++                    conflicts += "${label(t.name)} ${row["code"] ?: row["name"] ?: row["username"] ?: id}: ${conflictReason(e)}"
++                }
++            }
++        }
++        ApplyResult(applied, deleted, conflicts)
++    }
++
++    private fun conflictReason(e: Exception): String {
++        val m = e.message.orEmpty()
++        return when {
++            m.contains("UNIQUE", ignoreCase = true) -> "kode/nama sudah dipakai data lain di perangkat ini"
++            m.contains("FOREIGN KEY", ignoreCase = true) -> "data induk (kategori/lokasi/dll.) belum ada"
++            else -> m.take(120)
++        }
++    }
++
++    companion object {
++        private val LABELS = mapOf(
++            "users" to "Pengguna", "categories" to "Kategori", "locations" to "Lokasi", "divisions" to "Divisi",
++            "departments" to "Departemen", "vendors" to "Vendor", "units" to "Satuan", "asset_statuses" to "Status",
++            "insurance_types" to "Tipe asuransi", "insurers" to "Perusahaan asuransi", "assets" to "Aset",
++            "asset_mutations" to "Mutasi", "service_records" to "Servis", "items" to "Barang", "stock_txns" to "Transaksi stok",
++            "audit_sessions" to "Sesi opname", "audit_items" to "Item opname", "insurance_policies" to "Polis",
++            "insurance_items" to "Aset polis", "audit_logs" to "Audit log",
++        )
++
++        fun label(table: String) = LABELS[table] ?: table
++
++        /** Nama file foto yang aman (mencegah path traversal). */
++        val PHOTO_NAME = Regex("^[A-Za-z0-9._-]{1,128}$")
++    }
++}
+diff --git a/app/src/main/java/id/perusahaan/asetga/sync/SyncPeer.kt b/app/src/main/java/id/perusahaan/asetga/sync/SyncPeer.kt
+new file mode 100644
+index 0000000..6d05306
+--- /dev/null
++++ b/app/src/main/java/id/perusahaan/asetga/sync/SyncPeer.kt
+@@ -0,0 +1,182 @@
++package id.perusahaan.asetga.sync
++
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import java.io.File
++import java.io.IOException
++import java.net.HttpURLConnection
++import java.net.URL
++
++/** Folder foto (`<filesDir>/photos`), sama di Android & desktop. */
++class PhotoFiles(private val dir: File) {
++    fun names(): Set<String> = dir.listFiles().orEmpty().filter { it.isFile && SyncEngine.PHOTO_NAME.matches(it.name) }.map { it.name }.toSet()
++
++    fun read(name: String): ByteArray? = file(name)?.takeIf { it.isFile }?.readBytes()
++
++    fun write(name: String, bytes: ByteArray) {
++        val target = file(name) ?: throw IOException("Nama foto tidak valid")
++        dir.mkdirs()
++        val tmp = File(dir, "$name.part")
++        tmp.writeBytes(bytes)
++        if (!tmp.renameTo(target)) {
++            tmp.copyTo(target, overwrite = true)
++            tmp.delete()
++        }
++    }
++
++    private fun file(name: String): File? = if (SyncEngine.PHOTO_NAME.matches(name) && !name.endsWith(".part")) File(dir, name) else null
++}
++
++/**
++ * Sisi SERVER (komputer yang menampilkan QR). Tidak bergantung pada pustaka HTTP tertentu:
++ * pemanggil meneruskan body terenkripsi dan mengirim balik hasilnya.
++ */
++class SyncHost(
++    private val engine: SyncEngine,
++    private val photos: PhotoFiles,
++    private val self: DeviceInfo,
++    code: String,
++    /** Dipanggil setelah data klien diterapkan (mis. untuk audit log & tampilan). */
++    private val onSynced: suspend (SyncReport) -> Unit = {},
++) {
++    private val crypto = SyncCrypto(code)
++    private val mutex = Mutex()
++    private var pending: Pending? = null
++
++    private class Pending(val peer: DeviceInfo, val sentRows: Int, val sentTombstones: Int, val photosOffered: Int)
++
++    suspend fun exchange(body: ByteArray): ByteArray = mutex.withLock {
++        val req = SyncJson.decodeFromString(ExchangeRequest.serializer(), String(crypto.decrypt(body)))
++        if (req.device.protocol != SYNC_PROTOCOL_VERSION) throw IllegalStateException("Versi aplikasi berbeda; perbarui kedua aplikasi")
++        val local = engine.manifest(photos.names())
++        val remote = req.manifest.toManifest()
++        val mine = engine.plan(local, remote)
++        val theirs = engine.plan(remote, local)
++        val rows = engine.rows(mine.send).mapValues { (_, list) -> list.map { it.toJson() } }
++        pending = Pending(req.device, rows.values.sumOf { it.size }, mine.sendTombstones.values.sumOf { it.size }, mine.photosToSend.size)
++        val resp = ExchangeResponse(
++            device = self,
++            rows = rows,
++            tombstones = mine.sendTombstones,
++            wantRows = theirs.send,
++            wantTombstones = theirs.sendTombstones.mapValues { it.value.keys.toList() },
++            photosOffered = mine.photosToSend.sorted(),
++            photosWanted = mine.photosToReceive.sorted(),
++        )
++        crypto.encrypt(SyncJson.encodeToString(ExchangeResponse.serializer(), resp).toByteArray())
++    }
++
++    suspend fun push(body: ByteArray): ByteArray = mutex.withLock {
++        val req = SyncJson.decodeFromString(PushRequest.serializer(), String(crypto.decrypt(body)))
++        val result = engine.apply(req.rows.mapValues { (_, l) -> l.map { it.toRow() } }, req.tombstones)
++        val p = pending
++        onSynced(
++            SyncReport(
++                peer = req.device.name,
++                received = result.applied,
++                sent = p?.sentRows ?: 0,
++                deletedHere = result.deleted,
++                deletedThere = p?.sentTombstones ?: 0,
++                photosReceived = 0,
++                photosSent = p?.photosOffered ?: 0,
++                conflicts = result.conflicts,
++            ),
++        )
++        crypto.encrypt(SyncJson.encodeToString(PushResponse.serializer(), PushResponse(result.applied, result.deleted, result.conflicts)).toByteArray())
++    }
++
++    fun getPhoto(name: String): ByteArray? = photos.read(name)?.let(crypto::encrypt)
++
++    fun putPhoto(name: String, body: ByteArray) = photos.write(name, crypto.decrypt(body))
++}
++
++/**
++ * Sisi KLIEN (HP, atau komputer lain): menjalankan seluruh alur sinkron terhadap [pairing].
++ * Memakai HttpURLConnection sehingga jalan di Android maupun desktop.
++ */
++class SyncClient(
++    private val engine: SyncEngine,
++    private val photos: PhotoFiles,
++    private val self: DeviceInfo,
++    private val pairing: PairingInfo,
++) {
++    private val crypto = SyncCrypto(pairing.code)
++    private val base = "http://${pairing.host}:${pairing.port}/sync"
++
++    /** [onProgress] menerima teks langkah yang sedang berjalan. */
++    suspend fun sync(onProgress: (String) -> Unit = {}): SyncReport = withContext(Dispatchers.IO) {
++        onProgress("Membandingkan data…")
++        val manifest = engine.manifest(photos.names())
++        val exReq = ExchangeRequest(self, ManifestDto.of(manifest))
++        val ex = SyncJson.decodeFromString(
++            ExchangeResponse.serializer(),
++            String(crypto.decrypt(post("/exchange", crypto.encrypt(SyncJson.encodeToString(ExchangeRequest.serializer(), exReq).toByteArray())))),
++        )
++
++        onProgress("Menerapkan perubahan dari ${ex.device.name}…")
++        val applied = engine.apply(ex.rows.mapValues { (_, l) -> l.map { it.toRow() } }, ex.tombstones)
++
++        onProgress("Mengirim perubahan…")
++        val myRows = engine.rows(ex.wantRows).mapValues { (_, l) -> l.map { it.toJson() } }
++        val myTombs = manifest.tombstones.mapNotNull { (table, map) ->
++            val want = ex.wantTombstones[table]?.toSet() ?: return@mapNotNull null
++            table to map.filterKeys { it in want }
++        }.toMap()
++        val push = SyncJson.decodeFromString(
++            PushResponse.serializer(),
++            String(crypto.decrypt(post("/push", crypto.encrypt(SyncJson.encodeToString(PushRequest.serializer(), PushRequest(self, myRows, myTombs)).toByteArray())))),
++        )
++
++        var received = 0
++        ex.photosOffered.filter { SyncEngine.PHOTO_NAME.matches(it) }.forEachIndexed { i, name ->
++            onProgress("Mengunduh foto ${i + 1}/${ex.photosOffered.size}…")
++            photos.write(name, crypto.decrypt(request("GET", "/photo/$name", null)))
++            received++
++        }
++        var sent = 0
++        ex.photosWanted.forEachIndexed { i, name ->
++            val bytes = photos.read(name) ?: return@forEachIndexed
++            onProgress("Mengirim foto ${i + 1}/${ex.photosWanted.size}…")
++            request("PUT", "/photo/$name", crypto.encrypt(bytes))
++            sent++
++        }
++        SyncReport(
++            peer = ex.device.name,
++            received = applied.applied,
++            sent = push.applied,
++            deletedHere = applied.deleted,
++            deletedThere = push.deleted,
++            photosReceived = received,
++            photosSent = sent,
++            conflicts = applied.conflicts + push.conflicts.map { "${ex.device.name}: $it" },
++        )
++    }
++
++    private fun post(path: String, body: ByteArray) = request("POST", path, body)
++
++    private fun request(method: String, path: String, body: ByteArray?): ByteArray {
++        val conn = URL(base + path).openConnection() as HttpURLConnection
++        try {
++            conn.requestMethod = method
++            conn.connectTimeout = 8_000
++            conn.readTimeout = 120_000
++            conn.setRequestProperty("Content-Type", "application/octet-stream")
++            if (body != null) {
++                conn.doOutput = true
++                conn.setFixedLengthStreamingMode(body.size)
++                conn.outputStream.use { it.write(body) }
++            }
++            val code = conn.responseCode
++            if (code == 403) throw SecurityException("Kode pasangan salah atau sudah diganti di komputer")
++            if (code !in 200..299) {
++                val msg = conn.errorStream?.use { String(it.readBytes()) }.orEmpty()
++                throw IOException("Server menolak ($code)${if (msg.isNotBlank()) ": $msg" else ""}")
++            }
++            return conn.inputStream.use { it.readBytes() }
++        } finally {
++            conn.disconnect()
++        }
++    }
++}
+diff --git a/app/src/main/java/id/perusahaan/asetga/sync/SyncProtocol.kt b/app/src/main/java/id/perusahaan/asetga/sync/SyncProtocol.kt
+new file mode 100644
+index 0000000..f87faf3
+--- /dev/null
++++ b/app/src/main/java/id/perusahaan/asetga/sync/SyncProtocol.kt
+@@ -0,0 +1,172 @@
++package id.perusahaan.asetga.sync
++
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonElement
++import kotlinx.serialization.json.JsonNull
++import kotlinx.serialization.json.JsonObject
++import kotlinx.serialization.json.JsonPrimitive
++import kotlinx.serialization.json.doubleOrNull
++import kotlinx.serialization.json.longOrNull
++import java.net.URI
++import java.net.URLDecoder
++import java.net.URLEncoder
++import java.security.MessageDigest
++import java.security.SecureRandom
++import javax.crypto.Cipher
++import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.SecretKeySpec
++
++/*
++ * Protokol sinkron (HTTP di jaringan lokal, isi terenkripsi AES-256-GCM dengan kunci dari kode pasangan):
++ *
++ *   1. POST /sync/exchange   klien kirim manifest; server balas baris & penghapusan untuk klien,
++ *                            daftar baris/penghapusan/foto yang server butuhkan, dan foto yang ditawarkan.
++ *   2. POST /sync/push       klien kirim baris & penghapusan yang diminta server.
++ *   3. GET  /sync/photo/{n}  klien unduh foto yang belum dimiliki.
++ *      PUT  /sync/photo/{n}  klien unggah foto yang belum dimiliki server.
++ */
++
++const val SYNC_PROTOCOL_VERSION = 1
++const val SYNC_DEFAULT_PORT = 8765
++
++val SyncJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
++
++@Serializable
++data class DeviceInfo(val id: String, val name: String, val platform: String, val protocol: Int = SYNC_PROTOCOL_VERSION)
++
++@Serializable
++data class ManifestDto(
++    val rows: Map<String, Map<String, Long>>,
++    val tombstones: Map<String, Map<String, Long>>,
++    val photos: List<String>,
++) {
++    fun toManifest() = Manifest(rows, tombstones, photos.toSet())
++
++    companion object {
++        fun of(m: Manifest) = ManifestDto(m.rows, m.tombstones, m.photos.sorted())
++    }
++}
++
++@Serializable
++data class ExchangeRequest(val device: DeviceInfo, val manifest: ManifestDto)
++
++@Serializable
++data class ExchangeResponse(
++    val device: DeviceInfo,
++    /** Baris untuk diterapkan klien. */
++    val rows: Map<String, List<JsonObject>>,
++    val tombstones: Map<String, Map<String, Long>>,
++    /** Id baris yang server minta dari klien. */
++    val wantRows: Map<String, List<String>>,
++    val wantTombstones: Map<String, List<String>>,
++    /** Foto yang dimiliki server tetapi belum ada di klien. */
++    val photosOffered: List<String>,
++    /** Foto yang dimiliki klien tetapi belum ada di server. */
++    val photosWanted: List<String>,
++)
++
++@Serializable
++data class PushRequest(
++    val device: DeviceInfo,
++    val rows: Map<String, List<JsonObject>>,
++    val tombstones: Map<String, Map<String, Long>>,
++)
++
++@Serializable
++data class PushResponse(val applied: Int, val deleted: Int, val conflicts: List<String>)
++
++/** Hasil satu kali sinkron, dari sudut pandang perangkat yang menjalankannya. */
++data class SyncReport(
++    val peer: String,
++    val received: Int,
++    val sent: Int,
++    val deletedHere: Int,
++    val deletedThere: Int,
++    val photosReceived: Int,
++    val photosSent: Int,
++    val conflicts: List<String>,
++) {
++    val summary: String
++        get() = "$received perubahan diterima, $sent dikirim" +
++            (if (deletedHere + deletedThere > 0) ", ${deletedHere + deletedThere} penghapusan" else "") +
++            (if (photosReceived + photosSent > 0) ", foto: $photosReceived diterima / $photosSent dikirim" else "") +
++            (if (conflicts.isNotEmpty()) ", ${conflicts.size} bentrok dilewati" else "")
++}
++
++// ---------------- Konversi baris ----------------
++
++fun Row.toJson(): JsonObject = JsonObject(mapValues { (_, v) ->
++    when (v) {
++        null -> JsonNull
++        is Number -> JsonPrimitive(v)
++        is Boolean -> JsonPrimitive(if (v) 1 else 0)
++        else -> JsonPrimitive(v.toString())
++    }
++})
++
++fun JsonObject.toRow(): Row = mapValues { (_, e) -> e.toValue() }
++
++private fun JsonElement.toValue(): Any? = when {
++    this is JsonNull -> null
++    this is JsonPrimitive && isString -> content
++    this is JsonPrimitive -> longOrNull ?: doubleOrNull ?: content
++    else -> toString()
++}
++
++// ---------------- Alamat pasangan (isi QR) ----------------
++
++/** Isi QR di layar komputer: asetga-sync://host:port?k=KODE&n=NamaKomputer */
++data class PairingInfo(val host: String, val port: Int, val code: String, val name: String) {
++    fun toUri(): String = "asetga-sync://$host:$port?k=$code&n=${URLEncoder.encode(name, "UTF-8")}"
++
++    companion object {
++        fun parse(text: String): PairingInfo? = runCatching {
++            val uri = URI(text.trim())
++            if (uri.scheme != "asetga-sync") return null
++            val q = uri.rawQuery.orEmpty().split('&').mapNotNull {
++                val i = it.indexOf('='); if (i < 0) null else it.substring(0, i) to URLDecoder.decode(it.substring(i + 1), "UTF-8")
++            }.toMap()
++            PairingInfo(uri.host, if (uri.port > 0) uri.port else SYNC_DEFAULT_PORT, q["k"] ?: return null, q["n"] ?: uri.host)
++        }.getOrNull()
++
++        /** Kode acak 20 karakter (100 bit), tanpa huruf yang mudah tertukar. */
++        fun newCode(random: SecureRandom = SecureRandom()): String {
++            val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
++            return (1..20).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
++        }
++
++        /** Tampilan kode untuk diketik manual: XXXX-XXXX-XXXX-XXXX-XXXX. */
++        fun formatCode(code: String) = code.chunked(4).joinToString("-")
++        fun normalizeCode(text: String) = text.uppercase().filter { it.isLetterOrDigit() }
++    }
++}
++
++// ---------------- Enkripsi isi pesan ----------------
++
++/** AES-256-GCM dengan kunci SHA-256 dari kode pasangan. Kode salah → dekripsi gagal (ditolak). */
++class SyncCrypto(code: String) {
++    private val key = SecretKeySpec(
++        MessageDigest.getInstance("SHA-256").digest("asetga-sync-v1|${PairingInfo.normalizeCode(code)}".toByteArray()),
++        "AES",
++    )
++    private val random = SecureRandom()
++
++    fun encrypt(plain: ByteArray): ByteArray {
++        val iv = ByteArray(12).also(random::nextBytes)
++        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
++        return iv + c.doFinal(plain)
++    }
++
++    fun decrypt(data: ByteArray): ByteArray {
++        if (data.size < 28) throw SecurityException("Pesan tidak valid")
++        val c = Cipher.getInstance("AES/GCM/NoPadding").apply {
++            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
++        }
++        return try {
++            c.doFinal(data, 12, data.size - 12)
++        } catch (e: Exception) {
++            throw SecurityException("Kode pasangan salah")
++        }
++    }
++}
+diff --git a/app/src/main/java/id/perusahaan/asetga/ui/feature/more/MoreScreen.kt b/app/src/main/java/id/perusahaan/asetga/ui/feature/more/MoreScreen.kt
+index 68e03c5..60f9a8a 100644
+--- a/app/src/main/java/id/perusahaan/asetga/ui/feature/more/MoreScreen.kt
++++ b/app/src/main/java/id/perusahaan/asetga/ui/feature/more/MoreScreen.kt
+@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+ import androidx.compose.material.icons.outlined.Build
+ import androidx.compose.material.icons.outlined.Backup
++import androidx.compose.material.icons.outlined.Sync
+ import androidx.compose.material.icons.outlined.Category
+ import androidx.compose.material.icons.outlined.History
+ import androidx.compose.material.icons.outlined.ImportExport
+@@ -39,6 +40,7 @@ fun MoreScreen(
+     onOpenOpname: () -> Unit,
+     onOpenImportExport: () -> Unit,
+     onOpenBackup: () -> Unit,
++    onOpenSync: () -> Unit,
+     onOpenAuditLog: () -> Unit,
+     onOpenInsurance: () -> Unit,
+     onOpenUsers: () -> Unit,
+@@ -59,6 +61,7 @@ fun MoreScreen(
+             SectionHeader("File")
+             MenuRow(Icons.Outlined.ImportExport, "Import & export", "Excel/CSV aset, servis, stok; template import", onOpenImportExport)
+             MenuRow(Icons.Outlined.Backup, "Backup & restore", "File terenkripsi ke HP atau Google Drive", onOpenBackup)
++            MenuRow(Icons.Outlined.Sync, "Sinkron dengan komputer", "Dua arah lewat Wi-Fi dengan Aset GA Desktop", onOpenSync)
+             SectionHeader("Sistem")
+             if (user.role.canManageUsers) {
+                 MenuRow(Icons.Outlined.Group, "Pengguna & peran", "Tambah pengguna, atur peran, reset kata sandi", onOpenUsers)
+diff --git a/app/src/main/java/id/perusahaan/asetga/ui/feature/sync/SyncScreen.kt b/app/src/main/java/id/perusahaan/asetga/ui/feature/sync/SyncScreen.kt
+new file mode 100644
+index 0000000..9c8e4cb
+--- /dev/null
++++ b/app/src/main/java/id/perusahaan/asetga/ui/feature/sync/SyncScreen.kt
+@@ -0,0 +1,198 @@
++package id.perusahaan.asetga.ui.feature.sync
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.QrCodeScanner
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.Button
++import androidx.compose.material3.Card
++import androidx.compose.material3.Icon
++import androidx.compose.material3.LinearProgressIndicator
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.SnackbarHost
++import androidx.compose.material3.SnackbarHostState
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++import androidx.hilt.navigation.compose.hiltViewModel
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import androidx.lifecycle.viewModelScope
++import dagger.hilt.android.lifecycle.HiltViewModel
++import id.perusahaan.asetga.data.sync.SyncManager
++import id.perusahaan.asetga.sync.PairingInfo
++import id.perusahaan.asetga.sync.SYNC_DEFAULT_PORT
++import id.perusahaan.asetga.ui.components.AppTopBar
++import id.perusahaan.asetga.ui.components.ErrorBanner
++import id.perusahaan.asetga.ui.components.FormTextField
++import id.perusahaan.asetga.ui.theme.AppTheme
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import javax.inject.Inject
++
++data class SyncUiState(
++    val pairing: PairingInfo? = null,
++    val progress: String? = null,
++    val lastSummary: String? = null,
++    val conflicts: List<String> = emptyList(),
++    val error: String? = null,
++)
++
++@HiltViewModel
++class SyncViewModel @Inject constructor(private val manager: SyncManager) : ViewModel() {
++    private val _state = MutableStateFlow(SyncUiState(pairing = manager.pairing, lastSummary = manager.lastSummary))
++    val state: StateFlow<SyncUiState> = _state.asStateFlow()
++
++    /** Hasil pindai QR di layar komputer (asetga-sync://...). Mengembalikan pesan galat bila bukan QR sinkron. */
++    fun onScanned(text: String): String? {
++        val p = PairingInfo.parse(text) ?: return "Ini bukan QR sinkron Aset GA. Buka menu Sinkron Wi-Fi di komputer."
++        manager.pairing = p
++        _state.update { it.copy(pairing = p, error = null) }
++        syncNow()
++        return null
++    }
++
++    fun pairManually(address: String, code: String): String? {
++        val host = address.trim().removePrefix("http://").substringBefore('/')
++        val normalized = PairingInfo.normalizeCode(code)
++        if (host.isBlank() || normalized.length < 16) return "Isi alamat dan kode pasangan dari layar komputer"
++        val p = PairingInfo(host.substringBefore(':'), host.substringAfter(':', "").toIntOrNull() ?: SYNC_DEFAULT_PORT, normalized, host)
++        manager.pairing = p
++        _state.update { it.copy(pairing = p, error = null) }
++        return null
++    }
++
++    fun forget() {
++        manager.pairing = null
++        _state.update { it.copy(pairing = null) }
++    }
++
++    fun syncNow() {
++        if (_state.value.progress != null) return
++        _state.update { it.copy(progress = "Menghubungkan…", error = null) }
++        viewModelScope.launch {
++            runCatching { manager.sync { msg -> _state.update { s -> s.copy(progress = msg) } } }
++                .onSuccess { r ->
++                    val summary = "${r.peer}: ${r.summary}"
++                    manager.lastSummary = summary
++                    _state.update { it.copy(progress = null, lastSummary = summary, conflicts = r.conflicts) }
++                }
++                .onFailure { e ->
++                    val msg = when (e) {
++                        is SecurityException -> e.message ?: "Kode pasangan salah"
++                        is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.NoRouteToHostException ->
++                            "Komputer tidak terjangkau. Pastikan HP & komputer di Wi-Fi yang sama, aplikasi desktop terbuka, dan server sinkron menyala."
++                        else -> e.message ?: e.toString()
++                    }
++                    _state.update { it.copy(progress = null, error = msg) }
++                }
++        }
++    }
++}
++
++@Composable
++fun SyncScreen(
++    onBack: () -> Unit,
++    onScan: () -> Unit,
++    scannedCode: String?,
++    onScanConsumed: () -> Unit,
++    vm: SyncViewModel = hiltViewModel(),
++) {
++    val state by vm.state.collectAsStateWithLifecycle()
++    val snackbar = remember { SnackbarHostState() }
++    var manual by remember { mutableStateOf(false) }
++    LaunchedEffect(scannedCode) {
++        if (scannedCode != null) {
++            onScanConsumed()
++            vm.onScanned(scannedCode)?.let { snackbar.showSnackbar(it) }
++        }
++    }
++    Scaffold(topBar = { AppTopBar("Sinkron dengan komputer", onBack = onBack) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
++        Column(
++            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            Text(
++                "Sinkron dua arah dengan aplikasi Aset GA Desktop lewat Wi-Fi yang sama (tanpa internet). " +
++                    "Hanya data yang berubah yang dikirim; foto hanya dikirim bila belum ada.",
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++            state.error?.let { ErrorBanner(it) }
++            val p = state.pairing
++            Card(Modifier.fillMaxWidth()) {
++                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    if (p == null) {
++                        Text("Belum dipasangkan", style = MaterialTheme.typography.titleMedium)
++                        Text("Di komputer: buka menu Sinkron Wi-Fi, nyalakan server, lalu pindai QR yang tampil.")
++                        Button(onClick = onScan, modifier = Modifier.fillMaxWidth().height(52.dp)) {
++                            Icon(Icons.Filled.QrCodeScanner, null); Text("  Pindai QR komputer")
++                        }
++                        TextButton(onClick = { manual = true }) { Text("Ketik alamat & kode manual") }
++                    } else {
++                        Text("Terhubung ke ${p.name}", style = MaterialTheme.typography.titleMedium)
++                        Text("${p.host}:${p.port}", color = MaterialTheme.colorScheme.onSurfaceVariant)
++                        Button(onClick = vm::syncNow, enabled = state.progress == null, modifier = Modifier.fillMaxWidth().height(52.dp)) {
++                            Text("Sinkron sekarang")
++                        }
++                        state.progress?.let {
++                            Text(it)
++                            LinearProgressIndicator(Modifier.fillMaxWidth())
++                        }
++                        OutlinedButton(onClick = onScan) { Text("Pindai ulang QR") }
++                        TextButton(onClick = vm::forget) { Text("Lupakan komputer ini") }
++                    }
++                }
++            }
++            state.lastSummary?.let { Text("Terakhir: $it", style = MaterialTheme.typography.bodyMedium) }
++            state.conflicts.take(20).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = AppTheme.status.warning) }
++            Text(
++                "Sinkron pertama: samakan data dulu lewat Backup & restore (backup di HP, pulihkan di komputer). " +
++                    "Bila data diubah di dua perangkat sebelum sinkron, perubahan yang paling akhir yang dipakai.",
++                style = MaterialTheme.typography.bodySmall,
++                color = MaterialTheme.colorScheme.onSurfaceVariant,
++            )
++        }
++    }
++    if (manual) {
++        var address by remember { mutableStateOf("") }
++        var code by remember { mutableStateOf("") }
++        var error by remember { mutableStateOf<String?>(null) }
++        AlertDialog(
++            onDismissRequest = { manual = false },
++            title = { Text("Pasangkan manual") },
++            text = {
++                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                    FormTextField(address, { address = it }, "Alamat (mis. 192.168.1.20:8765)")
++                    FormTextField(code, { code = it }, "Kode pasangan")
++                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
++                }
++            },
++            confirmButton = {
++                TextButton(onClick = {
++                    error = vm.pairManually(address, code)
++                    if (error == null) manual = false
++                }) { Text("Simpan") }
++            },
++            dismissButton = { TextButton(onClick = { manual = false }) { Text("Batal") } },
++        )
++    }
++}
+diff --git a/app/src/main/java/id/perusahaan/asetga/ui/navigation/MainScaffold.kt b/app/src/main/java/id/perusahaan/asetga/ui/navigation/MainScaffold.kt
+index e8ca03b..9d0f642 100644
+--- a/app/src/main/java/id/perusahaan/asetga/ui/navigation/MainScaffold.kt
++++ b/app/src/main/java/id/perusahaan/asetga/ui/navigation/MainScaffold.kt
+@@ -61,6 +61,7 @@ import id.perusahaan.asetga.ui.feature.scan.ScanScreen
+ import id.perusahaan.asetga.ui.feature.master.MasterListScreen
+ import id.perusahaan.asetga.ui.feature.master.MasterMenuScreen
+ import id.perusahaan.asetga.ui.feature.more.MoreScreen
++import id.perusahaan.asetga.ui.feature.sync.SyncScreen
+ import id.perusahaan.asetga.ui.feature.operation.AssetOperationActions
+ import id.perusahaan.asetga.ui.feature.operation.AssetOperationsSection
+ import id.perusahaan.asetga.ui.feature.operation.MutationFormScreen
+@@ -280,6 +281,7 @@ fun MainScaffold(user: User) {
+                     onOpenOpname = { nav.navigate(OpnameListRoute) },
+                     onOpenImportExport = { nav.navigate(ImportExportRoute) },
+                     onOpenBackup = { nav.navigate(BackupRoute) },
++                    onOpenSync = { nav.navigate(SyncRoute) },
+                     onOpenAuditLog = { nav.navigate(AuditLogRoute) },
+                     onOpenInsurance = { nav.navigate(InsuranceListRoute) },
+                     onOpenUsers = { nav.navigate(UsersRoute) },
+@@ -293,6 +295,15 @@ fun MainScaffold(user: User) {
+                 val type = MasterType.valueOf(entry.toRoute<MasterListRoute>().type)
+                 MasterListScreen(type = type, onBack = nav::navigateUp)
+             }
++            composable<SyncRoute> { entry ->
++                val scanned by entry.savedStateHandle.getStateFlow<String?>(SCAN_RESULT_KEY, null).collectAsStateWithLifecycle()
++                SyncScreen(
++                    onBack = nav::navigateUp,
++                    onScan = { nav.navigate(ScanPickRoute("Pindai QR di layar komputer")) },
++                    scannedCode = scanned,
++                    onScanConsumed = { entry.savedStateHandle[SCAN_RESULT_KEY] = null },
++                )
++            }
+             composable<UsersRoute> { UsersScreen(onBack = nav::navigateUp) }
+             composable<SettingsRoute> { SettingsScreen(onBack = nav::navigateUp) }
+         }
+diff --git a/app/src/main/java/id/perusahaan/asetga/ui/navigation/Routes.kt b/app/src/main/java/id/perusahaan/asetga/ui/navigation/Routes.kt
+index 7a5cefe..73d5ea1 100644
+--- a/app/src/main/java/id/perusahaan/asetga/ui/navigation/Routes.kt
++++ b/app/src/main/java/id/perusahaan/asetga/ui/navigation/Routes.kt
+@@ -35,6 +35,7 @@ const val SCAN_RESULT_KEY = "scan_result"
+ 
+ @Serializable data object ImportExportRoute
+ @Serializable data object BackupRoute
++@Serializable data object SyncRoute
+ @Serializable data object AuditLogRoute
+ @Serializable data object OpnameListRoute
+ @Serializable data class OpnameSessionRoute(val id: String)
+diff --git a/app/src/main/res/xml/network_security_config.xml b/app/src/main/res/xml/network_security_config.xml
+new file mode 100644
+index 0000000..badc6a5
+--- /dev/null
++++ b/app/src/main/res/xml/network_security_config.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Sinkron Wi-Fi memakai HTTP ke alamat IP lokal komputer (mis. 192.168.1.20). Isi pesan sudah
++  dienkripsi AES-256-GCM dengan kode pasangan, jadi HTTP tanpa TLS di jaringan lokal diizinkan.
++-->
++<network-security-config>
++    <base-config cleartextTrafficPermitted="true" />
++</network-security-config>
+diff --git a/app/src/test/java/id/perusahaan/asetga/sync/AndroidSyncTest.kt b/app/src/test/java/id/perusahaan/asetga/sync/AndroidSyncTest.kt
+new file mode 100644
+index 0000000..f79ca2a
+--- /dev/null
++++ b/app/src/test/java/id/perusahaan/asetga/sync/AndroidSyncTest.kt
+@@ -0,0 +1,59 @@
++package id.perusahaan.asetga.sync
++
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import id.perusahaan.asetga.data.inMemoryDb
++import id.perusahaan.asetga.data.local.AppDatabase
++import id.perusahaan.asetga.data.local.entity.LocationEntity
++import id.perusahaan.asetga.data.sync.AndroidSyncDatabase
++import kotlinx.coroutines.test.runTest
++import org.junit.After
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Before
++import org.junit.Test
++import org.junit.runner.RunWith
++
++/** Adaptor Android untuk mesin sinkron (Cursor → nilai, binding argumen, trigger penghapusan). */
++@RunWith(AndroidJUnit4::class)
++class AndroidSyncTest {
++    private lateinit var a: AppDatabase
++    private lateinit var b: AppDatabase
++    private lateinit var ea: SyncEngine
++    private lateinit var eb: SyncEngine
++
++    @Before fun setUp() = runTest {
++        a = inMemoryDb(); b = inMemoryDb()
++        ea = SyncEngine(AndroidSyncDatabase(a)); eb = SyncEngine(AndroidSyncDatabase(b))
++        ea.setup(); eb.setup()
++    }
++
++    @After fun tearDown() { a.close(); b.close() }
++
++    /** Satu putaran sinkron A → B dan B → A, persis seperti yang dilakukan SyncHost/SyncClient. */
++    private suspend fun roundTrip() {
++        val ma = ea.manifest(emptySet()); val mb = eb.manifest(emptySet())
++        val fromA = ea.plan(ma, mb); val fromB = eb.plan(mb, ma)
++        eb.apply(ea.rows(fromA.send).mapValues { (_, l) -> l.map { it.toJson().toRow() } }, fromA.sendTombstones)
++        ea.apply(eb.rows(fromB.send).mapValues { (_, l) -> l.map { it.toJson().toRow() } }, fromB.sendTombstones)
++    }
++
++    @Test fun rowsTombstonesAndTypesSurviveRoundTrip() = runTest {
++        a.locationDao().insert(LocationEntity("loc-1", "Gudang", "Jl. Uji 1", true, 1_000L, 1_000L))
++        roundTrip()
++        val copy = b.locationDao().getById("loc-1")!!
++        assertEquals("Gudang", copy.name)
++        assertEquals("Jl. Uji 1", copy.address)
++        assertTrue(copy.isActive)
++
++        // Perubahan lebih baru di B menang.
++        b.locationDao().update(copy.copy(name = "Gudang Baru", updatedAt = 2_000L))
++        roundTrip()
++        assertEquals("Gudang Baru", a.locationDao().getById("loc-1")!!.name)
++
++        // Penghapusan di A tercatat trigger lalu ikut terhapus di B.
++        a.openHelper.writableDatabase.execSQL("DELETE FROM locations WHERE id = 'loc-1'")
++        roundTrip()
++        assertNull(b.locationDao().getById("loc-1"))
++    }
++}
+-- 
+2.43.0
+

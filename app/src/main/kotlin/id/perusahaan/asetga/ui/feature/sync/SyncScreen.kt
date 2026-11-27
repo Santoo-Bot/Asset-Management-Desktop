@@ -123,7 +123,11 @@ fun SyncScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else {
-                    Text("Nyalakan server sinkron untuk menampilkan QR.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        if (state.running) "QR tampil setelah komputer terhubung ke Wi-Fi/LAN (tekan Perbarui alamat)."
+                        else "Nyalakan server sinkron untuk menampilkan QR.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

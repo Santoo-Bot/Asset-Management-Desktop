@@ -41,41 +41,54 @@ Penanganan foto dalam jumlah banyak:
 
 ## 3. Sinkron HP ⇄ Komputer
 
-Saat ini sinkron memakai **file backup `.gabak`** (ZIP berisi database + foto, terenkripsi AES-256-GCM dengan passphrase). Formatnya sama persis dengan aplikasi Android.
+Ada dua cara. Keduanya memakai data dan foto yang sama.
 
-**Dari HP ke komputer**
-1. Di HP: *Lainnya → Backup & restore → Simpan backup…* (simpan ke Google Drive atau penyimpanan HP).
-2. Pindahkan file `.gabak` ke komputer (Google Drive untuk desktop, kabel USB, WhatsApp Web, dll.).
-3. Di komputer: *Backup & sinkron → Pilih file backup…*, lalu masukkan passphrase yang sama.
+### A. Sinkron Wi-Fi dua arah (otomatis per perubahan)
+Butuh aplikasi Android versi baru. Lihat [`android-integration/`](android-integration/README.md): patch-nya sudah diuji, tinggal diterapkan.
 
-**Dari komputer ke HP**
-1. Di komputer: *Backup & sinkron → Backup ke file…*.
-2. Di HP: *Lainnya → Backup & restore → Pilih file backup (.gabak)…*.
+1. **Sekali saja:** samakan data lewat backup/restore (cara B), supaya kedua perangkat berangkat dari data yang sama.
+2. Di komputer: menu **Sinkron Wi-Fi** → nyalakan server. Bila Windows Firewall bertanya, izinkan untuk jaringan *Private*.
+3. Di HP (Wi-Fi yang sama): **Lainnya → Sinkron dengan komputer → Pindai QR komputer**.
+4. Berikutnya cukup tekan **Sinkron sekarang** di HP. Server di komputer menyala otomatis setiap aplikasi dibuka.
 
-> Restore **mengganti seluruh data**. Pastikan hanya satu perangkat yang dipakai mengubah data di antara dua sinkronisasi. Sebelum mengganti data, versi desktop menyimpan data lama di folder `sebelum-restore`.
+Cara kerjanya:
+- Kedua perangkat bertukar daftar id + waktu ubah setiap baris. Hanya baris yang berbeda yang dikirim, dan foto hanya dikirim bila belum ada. Ribuan foto tidak dikirim ulang.
+- Bila baris yang sama diubah di kedua perangkat, **perubahan yang paling akhir** yang dipakai.
+- Penghapusan ikut tersinkron. Penghapusan dicatat oleh trigger SQLite di tabel tambahan, jadi skema tetap versi 13 dan backup tetap kompatibel.
+- Data yang dibuat terpisah dengan kode sama (mis. kode aset kembar) tidak ditimpa. Data itu dilewati dan ditampilkan sebagai "bentrok" di riwayat.
+- Isi pesan dienkripsi AES-256-GCM dengan kode pasangan. *Ganti kode* di komputer memutus HP lama.
+- **Hapus data** (reset) hanya berlaku di perangkat itu dan tidak ikut menghapus perangkat lain.
+- Dua komputer juga bisa saling sinkron: *Sinkron Wi-Fi → Sinkron dengan komputer lain*.
+
+### B. File backup `.gabak` (ganti seluruh data)
+ZIP berisi database + foto, terenkripsi AES-256-GCM dengan passphrase. Formatnya sama persis dengan aplikasi Android.
+
+- **HP → komputer:** di HP *Lainnya → Backup & restore → Simpan backup…*, pindahkan file ke komputer, lalu di komputer *Backup & restore → Pilih file backup…*.
+- **Komputer → HP:** di komputer *Backup ke file…*, lalu di HP *Backup & restore → Pilih file backup (.gabak)…*.
+
+> Restore **mengganti seluruh data**. Sebelum itu, versi desktop menyimpan data lama di folder `sebelum-restore`.
 
 ## 4. Fitur
 
-| Fitur | Desktop | Catatan |
-|---|---|---|
-| Login, akun pertama, kunci aplikasi (PIN / kata sandi) | ✅ | Terkunci otomatis bila jendela diminimalkan > 1 menit |
-| Dashboard (nilai buku, rusak, garansi, servis, reorder, polis) | ✅ | |
-| Daftar aset: tabel, cari, filter, urutkan, hapus massal | ✅ | |
-| Detail aset: foto, penyusutan, riwayat mutasi/servis/perubahan, Write Off | ✅ | |
-| Tambah/ubah aset + foto dari file | ✅ | |
-| Master data (kategori, lokasi, divisi, departemen, vendor, satuan, status, asuransi) | ✅ | |
-| Pengguna & peran, audit log, pengaturan, hapus data | ✅ | |
-| Backup / restore `.gabak` (kompatibel Android) | ✅ | |
-| Mutasi & servis (input baru) | ⏳ | Data dari HP sudah tampil di detail aset |
-| Stok barang, stock opname, asuransi (layar kelola) | ⏳ | Data & repository sudah ada, tinggal layar |
-| Import/export Excel, cetak label QR | ⏳ | |
-| Sinkron otomatis dua arah lewat Wi-Fi | ⏳ | Lihat rencana di bawah |
+Semua fitur aplikasi Android tersedia di desktop.
 
-### Rencana sinkron otomatis (tahap 2)
-Semua tabel sudah memakai ID UUID serta kolom `updatedAt` / `deletedAt` / `syncState`, jadi siap untuk sinkron per baris:
-- Desktop menjalankan server kecil di jaringan lokal. HP dipasangkan dengan memindai QR di layar komputer.
-- Hanya baris yang berubah sejak sinkron terakhir yang dikirim. Foto (`photos/<uuid>.jpg`, tidak pernah berubah) cukup dikirim bila belum ada di perangkat tujuan.
-- Butuh pembaruan kecil di aplikasi Android: penanda hapus (tombstone) dan layar "Sinkron dengan Desktop".
+| Fitur | Catatan desktop |
+|---|---|
+| Login, akun pertama, kunci aplikasi (PIN / kata sandi) | Terkunci otomatis bila jendela diminimalkan > 1 menit |
+| Dashboard | Nilai buku, rusak, garansi, servis, reorder, polis, daftar "perlu tindakan" |
+| Aset: tabel, cari, filter, urutkan, pilih banyak, hapus massal | Tabel lebar khusus desktop |
+| Detail aset, penyusutan, Write Off, riwayat | Termasuk mutasi, servis, polis asuransi, audit |
+| Tambah/ubah aset + foto | Foto dipilih dari file, otomatis dikompres |
+| Mutasi & servis (form, jadwal, foto servis) | |
+| Stok barang habis pakai (masuk/keluar, reorder) | Scan barcode: scanner USB atau ketik |
+| Stock opname (sesi, upload Excel, cek fisik, laporan) | Scanner USB: arahkan ke label, kode langsung diproses |
+| Asuransi (polis, aset ditanggung, upload/export Excel) | |
+| Import/export Excel & CSV, template import | Hasil export disimpan lewat dialog *Simpan sebagai* |
+| Label QR 50×20 mm: PDF, PNG, **cetak langsung** | Dialog printer Windows (atur kertas 50×20 mm, skala 100%) |
+| Master data, pengguna & peran, audit log, pengaturan, hapus data | |
+| Backup/restore `.gabak` & sinkron Wi-Fi | Lihat bagian 3 |
+
+Layar stok, opname, asuransi, servis, label, dan import/export memakai **kode Compose yang sama dengan aplikasi Android**. Lapisan kompatibilitas kecil (`ui/compat/`) menggantikan kamera dengan input scanner USB, pemilih file Android dengan dialog Windows, dan "Bagikan" dengan "Simpan sebagai".
 
 ## 5. Pengembangan
 
@@ -100,9 +113,12 @@ app/src/main/kotlin/id/perusahaan/asetga/
 ├── domain/            ← disalin dari Android (model, kalkulasi, validasi, enkripsi backup)
 ├── data/local/        ← entity, DAO, AppDatabase (skema v13, sama dengan Android)
 ├── data/repository/   ← disalin dari Android
-├── data/file/         ← khusus desktop: AppPaths, PhotoStorage, BackupManager, DataResetManager
+├── data/file/         ← khusus desktop: AppPaths, PhotoStorage, BackupManager, LabelRenderer (PDFBox), Excel
+├── data/sync/         ← server sinkron (HTTP bawaan JDK) & adaptor Room
+├── sync/              ← mesin sinkron, Kotlin murni — SAMA dengan aplikasi Android
 ├── di/AppContainer.kt ← pengganti Hilt
-└── ui/                ← layar desktop (sidebar, tabel, dialog)
+├── ui/compat/         ← pengganti API Android (dialog file, scanner USB, foto)
+└── ui/                ← layar desktop + layar hasil port dari Android
 ```
 
 Bila entity di aplikasi Android berubah (versi skema naik), salin perubahan entity, DAO, dan migrasinya ke sini, lalu naikkan `AppDatabase.VERSION`. Backup dari versi Android yang lebih baru ditolak dengan pesan yang jelas, bukan merusak data.

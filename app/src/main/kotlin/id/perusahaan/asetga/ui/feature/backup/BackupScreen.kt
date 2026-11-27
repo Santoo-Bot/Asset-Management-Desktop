@@ -64,7 +64,7 @@ fun BackupScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Backup & Sinkron", style = MaterialTheme.typography.headlineSmall)
+        Text("Backup & restore", style = MaterialTheme.typography.headlineSmall)
         Text(
             "File backup (.gabak) berisi database dan seluruh foto, terenkripsi AES-256 dengan passphrase. " +
                 "Formatnya sama dengan aplikasi Android, jadi bisa dipindahkan bolak-balik antara HP dan komputer.",
@@ -120,8 +120,8 @@ fun BackupScreen() {
             )
             Text(
                 "Catatan: restore selalu mengganti seluruh data. Pastikan hanya satu perangkat yang dipakai mengubah data " +
-                    "di antara dua sinkronisasi agar tidak ada perubahan yang tertimpa. Sinkron otomatis dua arah lewat Wi-Fi " +
-                    "direncanakan di tahap berikutnya.",
+                    "di antara dua sinkronisasi agar tidak ada perubahan yang tertimpa. Untuk sinkron per perubahan (dua arah) " +
+                    "tanpa mengganti seluruh data, gunakan menu Sinkron Wi-Fi.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

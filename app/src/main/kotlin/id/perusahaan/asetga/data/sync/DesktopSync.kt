@@ -104,10 +104,12 @@ object DesktopDevice {
 
     /** Alamat IPv4 di jaringan lokal (Wi-Fi/LAN) yang bisa dihubungi HP. */
     fun lanAddresses(): List<String> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
+        val all = NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback && !it.isVirtual }
             .flatMap { ni -> ni.inetAddresses.toList().filterIsInstance<Inet4Address>().map { ni to it } }
-            .filter { (_, a) -> a.isSiteLocalAddress }
+            .filter { (_, a) -> !a.isLinkLocalAddress }
+        // Utamakan alamat jaringan lokal (192.168.x, 10.x, 172.16–31.x); jaringan kantor tertentu memakai rentang lain.
+        all.filter { (_, a) -> a.isSiteLocalAddress }.ifEmpty { all }
             // Utamakan adaptor Wi-Fi / Ethernet fisik di atas adaptor virtual (VPN, Hyper-V, VirtualBox).
             .sortedBy { (ni, _) ->
                 val n = (ni.displayName + " " + ni.name).lowercase()
