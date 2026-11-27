@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -125,6 +126,12 @@ fun AssetListScreen() {
                     Text("${Fmt.number(selection.size.toLong())} dipilih", Modifier.weight(1f))
                     TextButton(onClick = vm::selectAll) { Text("Pilih semua hasil filter") }
                     TextButton(onClick = vm::clearSelection) { Text("Batal pilih") }
+                    OutlinedButton(onClick = {
+                        c.labelSelection.assetIds = selection.toList()
+                        vm.clearSelection()
+                        nav.push(Screen.Labels)
+                    }) { Text("Cetak label QR") }
+                    Spacer(Modifier.width(8.dp))
                     if (vm.canDelete) {
                         Button(
                             onClick = { askDelete = true },
@@ -139,7 +146,7 @@ fun AssetListScreen() {
 
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxSize()) {
             Column {
-                HeaderRow(showCheck = vm.canDelete)
+                HeaderRow(showCheck = vm.canEdit)
                 HorizontalDivider()
                 if (items.itemCount == 0 && items.loadState.refresh !is LoadState.Loading) {
                     EmptyState(
@@ -160,7 +167,7 @@ fun AssetListScreen() {
                                         item = item,
                                         photo = vm.photoFile(item.photoPath),
                                         checked = item.id in selection,
-                                        showCheck = vm.canDelete,
+                                        showCheck = vm.canEdit,
                                         onCheck = { vm.toggleSelection(item.id) },
                                         onClick = { nav.push(Screen.AssetDetail(item.id)) },
                                     )

@@ -49,6 +49,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.perusahaan.asetga.domain.model.AssetDetail
 import id.perusahaan.asetga.ui.components.AsyncPhoto
+import id.perusahaan.asetga.ui.feature.insurance.AssetInsuranceSection
+import id.perusahaan.asetga.ui.feature.insurance.AssetInsuranceViewModel
 import id.perusahaan.asetga.ui.components.ChangeList
 import id.perusahaan.asetga.ui.components.DateField
 import id.perusahaan.asetga.ui.components.EmptyState
@@ -104,6 +106,17 @@ fun AssetDetailScreen(assetId: String) {
                     Column(Modifier.weight(1f)) {
                         Text(a.name, style = MaterialTheme.typography.headlineSmall)
                         Text("${a.code} · QR: ${a.qrContent}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = {
+                        c.labelSelection.assetIds = listOf(a.id)
+                        nav.push(Screen.Labels)
+                    }) { Text("Label QR") }
+                    Spacer(Modifier.width(8.dp))
+                    if (vm.canEdit && !a.status.isWriteOff) {
+                        OutlinedButton(onClick = { nav.push(Screen.Mutation(a.id)) }) { Text("Mutasi") }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = { nav.push(Screen.ServiceForm(a.id)) }) { Text("Catat servis") }
+                        Spacer(Modifier.width(8.dp))
                     }
                     if (vm.canEdit) {
                         if (!a.status.isWriteOff) {
@@ -200,7 +213,10 @@ fun AssetDetailScreen(assetId: String) {
                     if (services.isEmpty()) Text("Belum ada servis", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     services.forEachIndexed { i, sv ->
                         if (i > 0) HorizontalDivider()
-                        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.clickable(enabled = vm.canEdit) { nav.push(Screen.ServiceForm(a.id, sv.id)) }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Column(Modifier.weight(1f)) {
                                 Text("${Fmt.date(sv.serviceDate)} · ${sv.type.label}${sv.vendorName?.let { " · $it" } ?: ""}", fontWeight = FontWeight.Medium)
                                 Text(sv.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -213,6 +229,12 @@ fun AssetDetailScreen(assetId: String) {
                             }
                         }
                     }
+                }
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    AssetInsuranceSection(
+                        onOpenPolicy = { nav.push(Screen.PolicyDetail(it)) },
+                        vm = screenViewModel(c, assetId, "insurance") { AssetInsuranceViewModel(assetId, c.insurance) },
+                    )
                 }
                 InfoCard("Riwayat perubahan") {
                     if (history.isEmpty()) Text("Belum ada riwayat", color = MaterialTheme.colorScheme.onSurfaceVariant)

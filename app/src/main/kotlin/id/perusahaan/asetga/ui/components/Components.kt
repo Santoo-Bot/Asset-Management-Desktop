@@ -73,7 +73,7 @@ fun AppTopBar(
         },
         title = { Text(title, maxLines = 1) },
         navigationIcon = {
-            if (onBack != null) {
+            if (onBack != null && id.perusahaan.asetga.ui.navigation.LocalCanGoBack.current) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali") }
             }
         },

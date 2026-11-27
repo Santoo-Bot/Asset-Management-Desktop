@@ -49,8 +49,18 @@ class ScreenshotTest {
             "05-master" to Screen.Master(),
             "06-backup" to Screen.Backup,
             "07-pengaturan" to Screen.Settings,
+            "10-servis" to Screen.Services,
+            "11-stok" to Screen.Stock,
+            "12-opname" to Screen.Opname,
+            "13-asuransi" to Screen.Insurance,
+            "14-import-export" to Screen.ImportExport,
+            "15-mutasi" to Screen.Mutation(firstAsset.id),
+            "16-form-servis" to Screen.ServiceForm(firstAsset.id),
+            "17-label" to Screen.Labels,
         )
-        screens.forEach { (name, screen) -> render(c, File(out, "$name.png"), ThemeMode.LIGHT) { MainShell(user, screen) } }
+        c.labelSelection.assetIds = runBlocking { c.assets.filteredIds(id.perusahaan.asetga.domain.model.AssetFilter()).take(3) }
+        val only = System.getenv("ASETGA_SCREENSHOT_ONLY")
+        screens.filter { only == null || it.first.startsWith(only) }.forEach { (name, screen) -> render(c, File(out, "$name.png"), ThemeMode.LIGHT) { MainShell(user, screen) } }
         render(c, File(out, "08-aset-gelap.png"), ThemeMode.DARK) { MainShell(user, Screen.Assets) }
         render(c, File(out, "09-login.png"), ThemeMode.LIGHT) { LoginScreen() }
         c.close()

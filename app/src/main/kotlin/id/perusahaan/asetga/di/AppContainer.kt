@@ -5,6 +5,10 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import id.perusahaan.asetga.data.file.AppPaths
 import id.perusahaan.asetga.data.file.BackupManager
 import id.perusahaan.asetga.data.file.DataResetManager
+import id.perusahaan.asetga.data.file.ExportImportService
+import id.perusahaan.asetga.data.file.InsuranceFileService
+import id.perusahaan.asetga.data.file.OpnameFileService
+import id.perusahaan.asetga.ui.feature.label.LabelSelection
 import id.perusahaan.asetga.data.file.PhotoStorage
 import id.perusahaan.asetga.data.local.AppDatabase
 import id.perusahaan.asetga.data.local.DefaultData
@@ -74,6 +78,13 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
     val photos = PhotoStorage(paths)
     val backup = BackupManager(paths, db, audit, session)
     val reset = DataResetManager(paths, db, audit, session)
+    val exportImport = ExportImportService(
+        paths, db.assetDao(), db.serviceDao(), db.stockDao(), db.categoryDao(), db.locationDao(), db.departmentDao(),
+        db.divisionDao(), db.vendorDao(), db.assetStatusDao(), assets, settings, audit, session, clock,
+    )
+    val opnameFiles = OpnameFileService(paths)
+    val insuranceFiles = InsuranceFileService(paths, db.insuranceDao())
+    val labelSelection = LabelSelection()
 
     override fun close() {
         db.close()

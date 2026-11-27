@@ -1,6 +1,19 @@
 package id.perusahaan.asetga.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.ImportExport
+import androidx.compose.material.icons.outlined.Inventory
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import id.perusahaan.asetga.data.file.ShareHelper
+import id.perusahaan.asetga.ui.navigation.FeatureScreen
+import id.perusahaan.asetga.ui.navigation.LocalCanGoBack
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Backup
@@ -73,14 +87,37 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
     val entries = buildList {
         add(NavEntry(Screen.Dashboard, "Dashboard", Icons.Outlined.Dashboard) { it == Screen.Dashboard })
         add(NavEntry(Screen.Assets, "Aset", Icons.Outlined.Inventory2) { it is Screen.Assets || it is Screen.AssetDetail || it is Screen.AssetForm })
+        add(NavEntry(Screen.Services, "Servis & perawatan", Icons.Outlined.Build) { it == Screen.Services || it is Screen.ServiceForm || it is Screen.Mutation })
+        add(NavEntry(Screen.Stock, "Stok barang", Icons.Outlined.Inventory) { it == Screen.Stock || it is Screen.ItemDetail || it is Screen.ItemForm })
+        add(NavEntry(Screen.Opname, "Stock opname", Icons.Outlined.TaskAlt) { it == Screen.Opname || it is Screen.OpnameSession || it is Screen.OpnameAssetPicker })
+        add(NavEntry(Screen.Insurance, "Asuransi", Icons.Outlined.Shield) {
+            it == Screen.Insurance || it is Screen.PolicyDetail || it is Screen.PolicyForm || it is Screen.InsuranceAssetPicker
+        })
         add(NavEntry(Screen.Master(), "Master data", Icons.Outlined.Category) { it is Screen.Master })
         if (user.role.canManageUsers) add(NavEntry(Screen.Users, "Pengguna & peran", Icons.Outlined.Group) { it == Screen.Users })
         add(NavEntry(Screen.AuditLog, "Audit log", Icons.Outlined.History) { it == Screen.AuditLog })
-        add(NavEntry(Screen.Backup, "Backup & sinkron", Icons.Outlined.Backup) { it == Screen.Backup })
+        add(NavEntry(Screen.ImportExport, "Import & export", Icons.Outlined.ImportExport) { it == Screen.ImportExport })
+        add(NavEntry(Screen.Sync, "Sinkron Wi-Fi", Icons.Outlined.Wifi) { it == Screen.Sync })
+        add(NavEntry(Screen.Backup, "Backup & restore", Icons.Outlined.Backup) { it == Screen.Backup })
         add(NavEntry(Screen.Settings, "Pengaturan", Icons.Outlined.Settings) { it == Screen.Settings })
     }
 
-    CompositionLocalProvider(LocalNavigator provides navigator) {
+    val show = rememberShowMessage()
+    DisposableEffect(show) {
+        ShareHelper.onMessage = show
+        onDispose { ShareHelper.onMessage = {} }
+    }
+    // Pesan titipan (mis. "Mutasi dicatat") ditampilkan di layar tujuan bila layar itu tidak menampilkannya sendiri.
+    LaunchedEffect(navigator.current, navigator.pendingMessage) {
+        val msg = navigator.pendingMessage
+        val s = navigator.current
+        if (msg != null && s !is Screen.OpnameSession && s !is Screen.PolicyDetail) {
+            navigator.pendingMessage = null
+            show(msg)
+        }
+    }
+
+    CompositionLocalProvider(LocalNavigator provides navigator, LocalCanGoBack provides navigator.canGoBack) {
         Row(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.width(248.dp).fillMaxHeight()) {
                 Column(Modifier.padding(12.dp)) {
@@ -92,7 +129,8 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
                             Text("Desktop", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     entries.forEach { e ->
                         NavigationDrawerItem(
                             label = { Text(e.label) },
@@ -100,10 +138,10 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
                             selected = e.matches(navigator.current),
                             onClick = { navigator.root(e.screen) },
                             colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                            modifier = Modifier.padding(vertical = 2.dp),
+                            modifier = Modifier.padding(vertical = 1.dp).height(48.dp),
                         )
                     }
-                    Spacer(Modifier.weight(1f))
+                    }
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -136,6 +174,10 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
                         Screen.AuditLog -> AuditLogScreen()
                         Screen.Backup -> BackupScreen()
                         Screen.Settings -> SettingsScreen()
+                        // Layar hasil port Android dibatasi lebarnya agar nyaman dibaca di layar lebar.
+                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            Box(Modifier.widthIn(max = 1100.dp).fillMaxSize()) { FeatureScreen(s) }
+                        }
                     }
                 }
             }

@@ -1,0 +1,110 @@
+package id.perusahaan.asetga.ui.feature.label
+
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import id.perusahaan.asetga.data.file.LabelData
+import id.perusahaan.asetga.data.file.LabelRenderer
+import id.perusahaan.asetga.data.file.ShareHelper
+import id.perusahaan.asetga.domain.repository.AssetRepository
+import id.perusahaan.asetga.domain.repository.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+data class LabelUiState(
+    val loading: Boolean = true,
+    val labels: List<LabelData> = emptyList(),
+    val company: String = "",
+    val preview: BufferedImage? = null,
+    val page: Int = 0,
+    val busy: Boolean = false,
+) {
+    val pageCount: Int get() = LabelRenderer.pageCount(labels.size)
+}
+
+sealed interface LabelAction {
+    data class SharePdf(val file: File) : LabelAction
+    data class SharePng(val files: List<File>) : LabelAction
+    data class Print(val file: File) : LabelAction
+    data class Message(val text: String) : LabelAction
+}
+
+class LabelViewModel(
+    private val paths: id.perusahaan.asetga.data.file.AppPaths,
+    selection: LabelSelection,
+    private val assets: AssetRepository,
+    private val settings: SettingsRepository,
+) : ViewModel() {
+    private val _state = MutableStateFlow(LabelUiState())
+    val state: StateFlow<LabelUiState> = _state.asStateFlow()
+
+    private val _actions = Channel<LabelAction>(Channel.BUFFERED)
+    val actions: Flow<LabelAction> = _actions.receiveAsFlow()
+
+    init {
+        val ids = selection.assetIds
+        viewModelScope.launch {
+            val items = assets.getListItems(ids)
+            val labels = items.map { LabelData(it.code, it.categoryName, it.qrContent) }
+            val preview = withContext(Dispatchers.Default) { if (labels.isEmpty()) null else LabelRenderer.renderPage(labels, 0, 6f) }
+            _state.value = LabelUiState(loading = false, labels = labels, preview = preview)
+        }
+    }
+
+    fun showPage(page: Int) {
+        val s = _state.value
+        if (page !in 0 until s.pageCount) return
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) { LabelRenderer.renderPage(s.labels, page, 6f) }
+            _state.update { it.copy(page = page, preview = bmp) }
+        }
+    }
+
+    private fun launchAction(block: suspend (LabelUiState) -> LabelAction) {
+        val s = _state.value
+        if (s.busy || s.labels.isEmpty()) return
+        _state.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            val action = runCatching { withContext(Dispatchers.IO) { block(s) } }
+                .getOrElse { LabelAction.Message("Gagal membuat label: ${it.message}") }
+            _state.update { it.copy(busy = false) }
+            _actions.send(action)
+        }
+    }
+
+    private fun pdfFile(s: LabelUiState): File {
+        val file = File(ShareHelper.sharedDir(paths), "label-aset-${System.currentTimeMillis()}.pdf")
+        LabelRenderer.writePdf(s.labels, file)
+        return file
+    }
+
+    fun print() = launchAction { LabelAction.Print(pdfFile(it)) }
+    fun sharePdf() = launchAction { LabelAction.SharePdf(pdfFile(it)) }
+
+    /** PNG per label, masing-masing 50 × 20 mm. */
+    fun sharePng() = launchAction { s ->
+        val dir = ShareHelper.sharedDir(paths)
+        val stamp = System.currentTimeMillis()
+        val files = s.labels.mapIndexed { i, label ->
+            val safe = label.code.replace(Regex("[^A-Za-z0-9-]+"), "_")
+            writePng(LabelRenderer.renderSingle(label), File(dir, "label-$safe-$stamp-${i + 1}.png"))
+        }
+        LabelAction.SharePng(files)
+    }
+
+    private fun writePng(bmp: BufferedImage, file: File): File {
+        ImageIO.write(bmp, "png", file)
+        return file
+    }
+}
