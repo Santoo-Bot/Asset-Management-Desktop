@@ -39,17 +39,23 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build installer Windows (.msi)
+      - name: Build installer Windows (.msi) & versi portable (.zip)
         env:
           # Nomor versi naik setiap build sehingga installer baru memperbarui versi lama.
           ASETGA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./gradlew :app:packageReleaseMsi --stacktrace
+        run: ./gradlew :app:packageReleaseMsi :app:packagePortableZip --stacktrace
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: aset-ga-desktop-windows
           path: app/build/compose/binaries/main-release/msi/*.msi
+
+      - name: Upload versi portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: aset-ga-desktop-windows-portable
+          path: app/build/portable/*.zip
 
       - name: Terbitkan installer ke Releases
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -59,7 +65,8 @@ jobs:
         run: |
           N=${{ github.run_number }}
           cp app/build/compose/binaries/main-release/msi/*.msi "AsetGA-Desktop-1.0.$N.msi"
-          gh release create "desktop-build-$N" "AsetGA-Desktop-1.0.$N.msi" \
+          cp app/build/portable/*.zip "AsetGA-Desktop-1.0.$N-portable.zip"
+          gh release create "desktop-build-$N" "AsetGA-Desktop-1.0.$N.msi" "AsetGA-Desktop-1.0.$N-portable.zip" \
             --target "${{ github.sha }}" --latest \
             --title "Aset GA Desktop build $N (Windows)" \
-            --notes "Installer Windows otomatis dari commit ${{ github.sha }}. Unduh file .msi di bawah lalu jalankan. Data tersimpan di %LOCALAPPDATA%\\AsetGA dan tidak terhapus saat update."
+            --notes "Build Windows otomatis dari commit ${{ github.sha }}. Installer: unduh .msi lalu jalankan (data di %LOCALAPPDATA%\\AsetGA, tidak terhapus saat update). Portable tanpa installer: unduh -portable.zip, ekstrak, jalankan AsetGA\\AsetGA.exe (data di folder data di samping exe)."

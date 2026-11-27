@@ -19,6 +19,19 @@ Setiap push ke `main` dibuild otomatis oleh GitHub Actions. Hasilnya **installer
 
 Installer dipasang per pengguna, jadi tidak perlu hak administrator. Versi baru tinggal dipasang di atas versi lama dan **data tidak terhapus**.
 
+### Versi portable (tanpa installer)
+Cocok untuk komputer tanpa hak admin, atau untuk dibawa di flashdisk.
+
+1. Dari rilis yang sama, unduh `AsetGA-Desktop-1.0.N-portable.zip`.
+2. Ekstrak ke folder mana saja (mis. `D:\AsetGA` atau flashdisk). **Jangan dijalankan langsung dari dalam ZIP.**
+3. Jalankan `AsetGA\AsetGA.exe`. Java tidak perlu dipasang karena runtime-nya sudah ikut di dalam folder.
+
+Data (database & foto) disimpan di folder `AsetGA\data` di samping `AsetGA.exe`, jadi seluruh folder bisa dipindah atau disalin ke komputer lain beserta datanya. Penentunya adalah file `portable.txt`. Hapus file itu bila ingin memakai lokasi data biasa (`%LOCALAPPDATA%\AsetGA`). Bila folder aplikasi tidak bisa ditulisi (mis. diletakkan di `C:\Program Files`), aplikasi otomatis memakai lokasi data biasa.
+
+Memperbarui versi portable: ekstrak ZIP baru, lalu salin folder `data` lama ke folder baru. Atau cukup timpa semua file kecuali folder `data`.
+
+> Tutup aplikasi sebelum menyalin/memindah folder `data`, dan jangan jalankan dua salinan aplikasi untuk folder data yang sama secara bersamaan.
+
 ### Pertama kali dibuka
 - **Belum punya data:** buat akun Admin GA pertama.
 - **Sudah punya data di HP:** klik *"Sudah punya data di HP? Pulihkan dari file backup"*, lalu ikuti langkah di bagian 3.
@@ -98,6 +111,7 @@ Prasyarat: JDK 17+ (IntelliJ IDEA atau Android Studio).
 ./gradlew :app:run          # jalankan aplikasi
 ./gradlew :app:test         # unit test (domain, Room, backup → restore)
 ./gradlew :app:packageReleaseMsi   # installer Windows (jalankan di Windows)
+./gradlew :app:packagePortableZip  # ZIP portable untuk OS tempat build dijalankan (Windows → AsetGA.exe)
 ```
 
 Data demo (5.000 aset, akun `admin` / `Admin123!`) untuk mencoba:

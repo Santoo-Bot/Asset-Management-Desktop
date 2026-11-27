@@ -17,6 +17,7 @@ import java.io.File
  * - Linux:   `$XDG_DATA_HOME/AsetGA` atau `~/.local/share/AsetGA`
  *
  * Dapat diganti dengan variabel lingkungan `ASETGA_DATA_DIR` (mis. untuk menaruh data di drive D:).
+ * Versi portable (ZIP) menyimpan data di folder `data` di samping AsetGA.exe, lihat [portableRoot].
  */
 class AppPaths(val root: File) {
     /** Padanan `context.filesDir` di Android: path foto di database relatif terhadap folder ini. */
@@ -36,8 +37,12 @@ class AppPaths(val root: File) {
     companion object {
         const val APP_DIR = "AsetGA"
 
+        /** Nama file penanda versi portable (diletakkan di samping AsetGA.exe). */
+        const val PORTABLE_MARKER = "portable.txt"
+
         fun default(): AppPaths {
             System.getenv("ASETGA_DATA_DIR")?.takeIf { it.isNotBlank() }?.let { return AppPaths(File(it)) }
+            portableRoot()?.let { return AppPaths(it) }
             val os = System.getProperty("os.name").orEmpty().lowercase()
             val home = System.getProperty("user.home")
             val base = when {
@@ -47,5 +52,21 @@ class AppPaths(val root: File) {
             }
             return AppPaths(File(base, APP_DIR))
         }
+
+        /** Folder aplikasi (berisi AsetGA.exe); jpackage mengisi properti `jpackage.app-path`. */
+        fun appDir(): File? = System.getProperty("jpackage.app-path")?.let { File(it).absoluteFile.parentFile }
+
+        /**
+         * Versi portable: bila ada [PORTABLE_MARKER] di folder aplikasi, data disimpan di `<folder aplikasi>/data`
+         * (bisa dibawa di flashdisk). Bila folder itu tidak bisa ditulisi (mis. di Program Files), pakai lokasi biasa.
+         */
+        fun portableRoot(): File? {
+            val dir = appDir() ?: return null
+            if (!File(dir, PORTABLE_MARKER).isFile) return null
+            val data = File(dir, "data")
+            return data.takeIf { runCatching { it.mkdirs() || it.isDirectory }.getOrDefault(false) && it.canWrite() }
+        }
+
+        val isPortable: Boolean get() = portableRoot() != null
     }
 }

@@ -91,3 +91,33 @@ compose.desktop {
         }
     }
 }
+
+// Versi portable: folder aplikasi + Java runtime dalam satu ZIP, tanpa installer.
+// File portable.txt membuat data disimpan di folder "data" di samping AsetGA.exe (bisa dibawa di flashdisk).
+val portableMarker = layout.buildDirectory.file("portable/portable.txt")
+val writePortableMarker by tasks.registering {
+    outputs.file(portableMarker)
+    doLast {
+        portableMarker.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(
+                "Aset GA Desktop - versi portable.\r\n" +
+                    "Selama file ini ada, data (database & foto) disimpan di folder \"data\" di samping AsetGA.exe.\r\n" +
+                    "Hapus file ini bila ingin memakai lokasi data biasa (%LOCALAPPDATA%\\AsetGA).\r\n",
+            )
+        }
+    }
+}
+
+tasks.register<Zip>("packagePortableZip") {
+    group = "compose desktop"
+    description = "ZIP portable (tanpa installer) berisi AsetGA.exe dan Java runtime."
+    dependsOn("createReleaseDistributable", writePortableMarker)
+    val appDir = layout.buildDirectory.dir("compose/binaries/main-release/app/AsetGA")
+    val isWindows = System.getProperty("os.name").lowercase().contains("win")
+    archiveFileName.set("AsetGA-Desktop-$appVersion-portable.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("portable"))
+    from(appDir) { into("AsetGA") }
+    // Penanda diletakkan di samping peluncur (Windows: AsetGA.exe di akar folder; Linux/macOS: bin/).
+    from(portableMarker) { into(if (isWindows) "AsetGA" else "AsetGA/bin") }
+}
