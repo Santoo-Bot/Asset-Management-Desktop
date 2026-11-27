@@ -57,9 +57,7 @@ class ScreenshotTest {
             "15-mutasi" to Screen.Mutation(firstAsset.id),
             "16-form-servis" to Screen.ServiceForm(firstAsset.id),
             "17-label" to Screen.Labels,
-            "18-sinkron" to Screen.Sync,
         )
-        c.sync.start()
         c.labelSelection.assetIds = runBlocking { c.assets.filteredIds(id.perusahaan.asetga.domain.model.AssetFilter()).take(3) }
         val only = System.getenv("ASETGA_SCREENSHOT_ONLY")
         screens.filter { only == null || it.first.startsWith(only) }.forEach { (name, screen) -> render(c, File(out, "$name.png"), ThemeMode.LIGHT) { MainShell(user, screen) } }

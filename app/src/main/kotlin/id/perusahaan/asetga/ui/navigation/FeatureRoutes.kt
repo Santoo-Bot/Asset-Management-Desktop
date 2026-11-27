@@ -42,7 +42,6 @@ import id.perusahaan.asetga.ui.feature.stock.ItemFormScreen
 import id.perusahaan.asetga.ui.feature.stock.ItemFormViewModel
 import id.perusahaan.asetga.ui.feature.stock.StockListScreen
 import id.perusahaan.asetga.ui.feature.stock.StockListViewModel
-import id.perusahaan.asetga.ui.feature.sync.SyncScreen
 
 /**
  * Layar-layar yang kodenya sama dengan aplikasi Android (stok, opname, asuransi, servis, label, import/export).
@@ -149,7 +148,6 @@ fun FeatureScreen(screen: Screen): Boolean {
             onBack = nav::back,
             vm = screenViewModel(c) { ImportExportViewModel(c.exportImport, c.session) },
         )
-        Screen.Sync -> SyncScreen()
         else -> return false
     }
     return true

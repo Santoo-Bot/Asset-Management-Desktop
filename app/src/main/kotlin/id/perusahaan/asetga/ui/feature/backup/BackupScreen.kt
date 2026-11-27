@@ -120,8 +120,7 @@ fun BackupScreen() {
             )
             Text(
                 "Catatan: restore selalu mengganti seluruh data. Pastikan hanya satu perangkat yang dipakai mengubah data " +
-                    "di antara dua sinkronisasi agar tidak ada perubahan yang tertimpa. Untuk sinkron per perubahan (dua arah) " +
-                    "tanpa mengganti seluruh data, gunakan menu Sinkron Wi-Fi.",
+                    "di antara dua sinkronisasi agar tidak ada perubahan yang tertimpa.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

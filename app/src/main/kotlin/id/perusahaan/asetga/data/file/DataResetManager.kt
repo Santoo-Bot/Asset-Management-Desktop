@@ -37,9 +37,6 @@ class DataResetManager(
                 // Urutan anak → induk agar foreign key tidak dilanggar.
                 val tables = OPERATIONAL_TABLES + if (scope == ResetScope.EVERYTHING) MASTER_TABLES else emptyList()
                 tables.forEach { table -> t.usePrepared("DELETE FROM `$table`") { it.step() } }
-                // Reset = mulai dari nol di perangkat ini saja: penghapusan massal ini TIDAK boleh ikut
-                // tersinkron ke HP. Sinkron berikutnya akan mengambil kembali data dari perangkat lain.
-                t.usePrepared("DELETE FROM `${id.perusahaan.asetga.sync.SyncSchema.TOMBSTONES}`") { it.step() }
                 if (scope == ResetScope.EVERYTHING) {
                     t.usePrepared("DELETE FROM app_settings") { it.step() }
                     // Data bawaan (kategori, satuan, status, pengaturan) dibuat ulang.

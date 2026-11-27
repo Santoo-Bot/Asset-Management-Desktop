@@ -1,6 +1,7 @@
 package id.perusahaan.asetga.di
 
 import androidx.room.Room
+import androidx.room.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import id.perusahaan.asetga.data.file.AppPaths
 import id.perusahaan.asetga.data.file.BackupManager
@@ -35,9 +36,6 @@ import id.perusahaan.asetga.domain.repository.StockRepository
 import id.perusahaan.asetga.domain.repository.UserRepository
 import id.perusahaan.asetga.domain.security.PasswordHasher
 import id.perusahaan.asetga.domain.session.SessionManager
-import id.perusahaan.asetga.data.sync.RoomSyncDatabase
-import id.perusahaan.asetga.data.sync.SyncService
-import id.perusahaan.asetga.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.time.Clock
@@ -57,8 +55,8 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
     val db: AppDatabase = createDatabase(paths)
 
     init {
-        // Trigger pencatat penghapusan untuk sinkron Wi-Fi (tabel tambahan di luar skema Room).
-        runBlocking { SyncEngine(RoomSyncDatabase(db)).setup() }
+        // Bersihkan sisa fitur sinkron Wi-Fi (sudah dihapus) bila sempat terpasang oleh versi uji sebelumnya.
+        runBlocking { removeLegacySyncObjects(db) }
     }
 
     val session = SessionManager(clock)
@@ -94,10 +92,8 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
     val opnameFiles = OpnameFileService(paths)
     val insuranceFiles = InsuranceFileService(paths, db.insuranceDao())
     val labelSelection = LabelSelection()
-    val sync = SyncService(paths, db, audit)
 
     override fun close() {
-        sync.close()
         db.close()
     }
 
@@ -110,6 +106,19 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
                 .addCallback(DefaultData.callback)
                 .addMigrations(*Migrations.ALL)
                 .build()
+        }
+
+        /** Tabel & trigger sisa fitur sinkron Wi-Fi yang sudah dihapus (idempoten, aman bila tidak ada). */
+        private suspend fun removeLegacySyncObjects(db: AppDatabase) {
+            val tables = listOf(
+                "users", "categories", "locations", "divisions", "departments", "vendors", "units", "asset_statuses",
+                "insurance_types", "insurers", "assets", "asset_mutations", "service_records", "items", "stock_txns",
+                "audit_sessions", "audit_items", "insurance_policies", "insurance_items", "audit_logs",
+            )
+            db.useWriterConnection { t ->
+                tables.forEach { name -> t.usePrepared("DROP TRIGGER IF EXISTS `sync_del_$name`") { it.step() } }
+                t.usePrepared("DROP TABLE IF EXISTS `sync_tombstones`") { it.step() }
+            }
         }
     }
 }

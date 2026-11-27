@@ -8,7 +8,6 @@ import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Inventory
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import id.perusahaan.asetga.data.file.ShareHelper
@@ -97,14 +96,11 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
         if (user.role.canManageUsers) add(NavEntry(Screen.Users, "Pengguna & peran", Icons.Outlined.Group) { it == Screen.Users })
         add(NavEntry(Screen.AuditLog, "Audit log", Icons.Outlined.History) { it == Screen.AuditLog })
         add(NavEntry(Screen.ImportExport, "Import & export", Icons.Outlined.ImportExport) { it == Screen.ImportExport })
-        add(NavEntry(Screen.Sync, "Sinkron Wi-Fi", Icons.Outlined.Wifi) { it == Screen.Sync })
         add(NavEntry(Screen.Backup, "Backup & restore", Icons.Outlined.Backup) { it == Screen.Backup })
         add(NavEntry(Screen.Settings, "Pengaturan", Icons.Outlined.Settings) { it == Screen.Settings })
     }
 
     val show = rememberShowMessage()
-    // Server sinkron Wi-Fi menyala otomatis bila terakhir dibiarkan menyala.
-    LaunchedEffect(c) { c.sync.autoStart() }
     DisposableEffect(show) {
         ShareHelper.onMessage = show
         onDispose { ShareHelper.onMessage = {} }

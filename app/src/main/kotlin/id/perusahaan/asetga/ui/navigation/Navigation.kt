@@ -53,7 +53,6 @@ sealed interface Screen {
     // File
     data object Labels : Screen
     data object ImportExport : Screen
-    data object Sync : Screen
 }
 
 /** Riwayat navigasi sederhana (tumpukan halaman). */
