@@ -35,7 +35,11 @@ import id.perusahaan.asetga.domain.repository.StockRepository
 import id.perusahaan.asetga.domain.repository.UserRepository
 import id.perusahaan.asetga.domain.security.PasswordHasher
 import id.perusahaan.asetga.domain.session.SessionManager
+import id.perusahaan.asetga.data.sync.RoomSyncDatabase
+import id.perusahaan.asetga.data.sync.SyncService
+import id.perusahaan.asetga.sync.SyncEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.time.Clock
 
 /**
@@ -51,6 +55,11 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
     }
 
     val db: AppDatabase = createDatabase(paths)
+
+    init {
+        // Trigger pencatat penghapusan untuk sinkron Wi-Fi (tabel tambahan di luar skema Room).
+        runBlocking { SyncEngine(RoomSyncDatabase(db)).setup() }
+    }
 
     val session = SessionManager(clock)
     val passwordHasher = PasswordHasher()
@@ -85,8 +94,10 @@ class AppContainer(val paths: AppPaths, val clock: Clock = Clock.systemDefaultZo
     val opnameFiles = OpnameFileService(paths)
     val insuranceFiles = InsuranceFileService(paths, db.insuranceDao())
     val labelSelection = LabelSelection()
+    val sync = SyncService(paths, db, audit)
 
     override fun close() {
+        sync.close()
         db.close()
     }
 

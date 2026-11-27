@@ -70,7 +70,7 @@ compose.desktop {
             description = "Aset GA - Sistem Manajemen Aset & Inventaris (Desktop)"
             vendor = "Aset GA"
             copyright = "Aset GA"
-            modules("java.sql", "java.naming", "java.instrument", "java.xml", "jdk.unsupported", "java.desktop", "jdk.crypto.ec")
+            modules("java.sql", "java.naming", "java.instrument", "java.xml", "jdk.unsupported", "java.desktop", "jdk.crypto.ec", "jdk.httpserver")
 
             windows {
                 // UUID tetap agar installer baru memperbarui instalasi lama (data tetap aman).

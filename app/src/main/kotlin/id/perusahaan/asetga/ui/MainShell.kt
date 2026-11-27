@@ -103,6 +103,8 @@ fun MainShell(user: User, start: Screen = Screen.Dashboard) {
     }
 
     val show = rememberShowMessage()
+    // Server sinkron Wi-Fi menyala otomatis bila terakhir dibiarkan menyala.
+    LaunchedEffect(c) { c.sync.autoStart() }
     DisposableEffect(show) {
         ShareHelper.onMessage = show
         onDispose { ShareHelper.onMessage = {} }
