@@ -1,0 +1,15 @@
+# Wajib untuk transkripsi otomatis (bisa dilewati kalau kamu pakai --transcript file.srt)
+faster-whisper>=1.1
+
+# Opsional: AI memilih momen viral + menulis hook (tanpa ini dipakai mode heuristik offline)
+anthropic>=2.0
+
+# Opsional: download langsung dari link (YouTube, dll.)
+yt-dlp
+
+# Opsional: --layout face (crop otomatis mengikuti wajah pembicara)
+# (OpenCV 5 menghapus detektor wajah Haar, jadi pakai seri 4.x)
+opencv-python-headless>=4.8,<5
+
+# Untuk menjalankan test
+pytest
