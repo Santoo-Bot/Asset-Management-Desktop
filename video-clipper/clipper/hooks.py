@@ -35,7 +35,7 @@ CONTRAST_WORDS = ["tapi", "tetapi", "padahal", "ternyata", "justru", "malah", "n
 STORY_OPENERS = [
     "aku pernah", "gue pernah", "gw pernah", "saya pernah", "waktu itu", "dulu aku", "dulu gue",
     "dulu saya", "pas aku", "pas gue", "hari itu", "aku hampir", "gue hampir", "saya hampir",
-    "aku nyaris", "gara-gara", "i once", "when i was", "i almost",
+    "aku nyaris", "gara-gara", "pov", "i once", "when i was", "i almost",
 ]
 WEAK_OPENER_PHRASES = [
     "selamat datang", "jadi gini", "hari ini kita", "di video ini", "sebelum mulai",
